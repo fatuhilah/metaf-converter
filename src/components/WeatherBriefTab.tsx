@@ -15,13 +15,15 @@ import {
   RotateCcw,
   Building2,
   UserCheck,
-  Sparkles,
+  FileText,
   Wind,
   Thermometer,
   CalendarClock,
   Satellite,
   ExternalLink,
   RefreshCw,
+  Radar,
+  Loader2,
 } from "lucide-react";
 import { DAFTAR_STAMET_BANDARA, StametBandara } from "@/utils/stations";
 
@@ -129,6 +131,10 @@ const SYNOPTIC_CYCLES: { code: SynopticCycle; label: string }[] = [
 // ============================================================================
 // HELPER FUNCTIONS (ICAO ANNEX 3 PARSING, DATE SYNC & CLASSIFICATION)
 // ============================================================================
+
+function formatAngkaId(val: number): string {
+  return val.toLocaleString("id-ID");
+}
 
 function findStationByIcao(icaoCode: string): StametBandara | null {
   if (!icaoCode) return null;
@@ -298,7 +304,7 @@ function parseCloudAndVisibility(segment: string): {
   const mainBody = segment.split(/\bRMK\b/)[0];
   const weatherCodes =
     mainBody.match(
-      /\b(?:\+|-|VC)?(?:TS|SH|FZ)?(?:RA|DZ|SN|SG|IC|PL|GR|GS|BR|FG|FU|VA|DU|SA|HZ|SQ|FC|SS|DS)+\b/g,
+      /\b(?:\+|-|VC)?(?:TS|SH|FZ)?(?:RA|DZ|SN|SG|IC|PL|GR|GS|BR|FG|FU|VA|DU|SA|HZ|FC|SS|DS)+\b/g,
     ) || [];
 
   return { visibilityM, clouds, ceilingFt, weatherCodes };
@@ -479,18 +485,22 @@ function parseTafMessage(rawText: string): ParsedTafReport | null {
     const hazardReasonsEn: string[] = [];
 
     const hasConvective =
-      weatherCodes.some((w) => /(TS|SQ)/.test(w)) ||
+      weatherCodes.some((w) => /TS/.test(w)) ||
       clouds.some((c) => c.type === "CB" || c.type === "TCU");
     if (hasConvective) {
       hazardReasonsId.push("Aktivitas Konvektif / Badai Guntur / Awan CB");
       hazardReasonsEn.push("Convective Activity / Thunderstorm / CB Clouds");
     }
     if (visibilityM < 5000) {
-      hazardReasonsId.push(`Penurunan Jarak Pandang (${visibilityM} m)`);
+      hazardReasonsId.push(
+        `Penurunan Jarak Pandang (${formatAngkaId(visibilityM)} m)`,
+      );
       hazardReasonsEn.push(`Reduced Visibility (${visibilityM} m)`);
     }
     if (ceilingFt !== null && ceilingFt <= 1500) {
-      hazardReasonsId.push(`Dasar Awan Rendah (${ceilingFt} ft)`);
+      hazardReasonsId.push(
+        `Dasar Awan Rendah (${formatAngkaId(ceilingFt)} ft)`,
+      );
       hazardReasonsEn.push(`Low Cloud Ceiling (${ceilingFt} ft)`);
     }
     if (windSpeedKt >= 20 || (windGustKt !== null && windGustKt >= 25)) {
@@ -554,7 +564,6 @@ function describeWeatherCodeId(code: string): string {
     FG: "kabut (fog)",
     HZ: "udara kabur (haze)",
     FU: "asap (smoke)",
-    SQ: "hembusan angin kencang mendadak (squall)",
   };
   return map[code] ?? code;
 }
@@ -578,7 +587,6 @@ function describeWeatherCodeEn(code: string): string {
     FG: "fog",
     HZ: "haze",
     FU: "smoke",
-    SQ: "squalls",
   };
   return map[code] ?? code;
 }
@@ -591,7 +599,7 @@ function escapeHtml(text: string): string {
 }
 
 // ============================================================================
-// SUB-COMPONENT: FULL-SCALE RESPONSIVE SVG TREND CHART
+// SUB-COMPONENT: COMPACT PROPORTIONAL SVG TREND CHART
 // ============================================================================
 
 interface TrendPoint {
@@ -623,11 +631,11 @@ function SvgTrendChart({
   icon?: React.ReactNode;
 }) {
   const svgW = 300;
-  const svgH = 165; // <-- Sebelumnya 165
-  const padLeft = 20;
-  const padRight = 20;
-  const padTop = 25; // <-- Sebelumnya 26
-  const padBottom = 20; // <-- Sebelumnya 22
+  const svgH = 98;
+  const padLeft = 22;
+  const padRight = 22;
+  const padTop = 18;
+  const padBottom = 16;
   const plotW = svgW - padLeft - padRight;
   const plotH = svgH - padTop - padBottom;
 
@@ -673,7 +681,7 @@ function SvgTrendChart({
       : "";
 
   const totalPts = points.length;
-  const maxLabels = 5;
+  const maxLabels = 4;
   const xStep =
     totalPts <= maxLabels ? 1 : Math.ceil((totalPts - 1) / (maxLabels - 1));
   const valStep =
@@ -684,35 +692,34 @@ function SvgTrendChart({
   const showXLabel = (idx: number) => {
     if (totalPts <= maxLabels) return true;
     if (idx === 0 || idx === totalPts - 1) return true;
-    return idx % xStep === 0 && totalPts - 1 - idx >= Math.floor(xStep * 0.65);
+    const distFromEnd = getX(totalPts - 1) - getX(idx);
+    return idx % xStep === 0 && distFromEnd >= 44;
   };
 
   const showValLabel = (arrIdx: number, item: (typeof coords)[0]) => {
     if (coords.length <= maxLabels) return true;
     if (arrIdx === 0 || arrIdx === coords.length - 1) return true;
     if (item.alert) return true;
-    return (
-      arrIdx % valStep === 0 &&
-      coords.length - 1 - arrIdx >= Math.floor(valStep * 0.65)
-    );
+    const distFromEnd = coords[coords.length - 1].x - item.x;
+    return arrIdx % valStep === 0 && distFromEnd >= 38;
   };
 
   return (
-    <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-2">
-      <div className="flex items-center justify-between gap-1.5 text-[11px]">
-        <span className="text-slate-300 font-semibold flex items-center gap-1.5 truncate">
+    <div className="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-col justify-between gap-1.5">
+      <div className="flex items-center justify-between gap-1 text-[11px]">
+        <span className="text-slate-300 font-semibold flex items-center gap-1 truncate">
           {icon}
           {title}
         </span>
         <div className="flex items-center gap-1 shrink-0">
           {subBadge && (
-            <span className="text-[10px] font-mono text-slate-400">
+            <span className="text-[9.5px] font-mono text-slate-400">
               ({subBadge})
             </span>
           )}
           <span
             className={`font-mono font-bold ${
-              latestAlert ? "text-rose-400" : "text-white"
+              latestAlert ? "text-amber-300" : "text-white"
             }`}
           >
             {latestDisplay}
@@ -724,7 +731,7 @@ function SvgTrendChart({
         <svg
           viewBox={`0 0 ${svgW} ${svgH}`}
           preserveAspectRatio="none"
-          className="block w-full h-40 select-none"
+          className="block w-full h-24 select-none"
         >
           <defs>
             <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
@@ -757,7 +764,7 @@ function SvgTrendChart({
             <polyline
               fill="none"
               stroke={strokeColor}
-              strokeWidth="2.5"
+              strokeWidth="2.3"
               vectorEffect="non-scaling-stroke"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -772,7 +779,7 @@ function SvgTrendChart({
                 <circle
                   cx={c.x}
                   cy={c.y}
-                  r={visible ? 4 : 2.5}
+                  r={visible ? 3.5 : 2.2}
                   fill="#020617"
                   stroke={c.alert ? "#fb7185" : strokeColor}
                   strokeWidth="2"
@@ -780,10 +787,10 @@ function SvgTrendChart({
                 {visible && (
                   <text
                     x={c.x}
-                    y={c.y - 8}
+                    y={c.y - 6}
                     textAnchor="middle"
                     fill={c.alert ? "#fda4af" : "#f8fafc"}
-                    fontSize="10.5"
+                    fontSize="9.5"
                     fontFamily="monospace"
                     fontWeight="bold"
                   >
@@ -799,10 +806,10 @@ function SvgTrendChart({
               <text
                 key={idx}
                 x={getX(idx)}
-                y={svgH - 5}
+                y={svgH - 3}
                 textAnchor="middle"
                 fill="#94a3b8"
-                fontSize="9.5"
+                fontSize="8.8"
                 fontFamily="monospace"
               >
                 {p.label}
@@ -827,6 +834,11 @@ export default function WeatherBriefTab() {
   const [tafInput, setTafInput] = useState<string>("");
   const [forecasterName, setForecasterName] = useState<string>("");
   const [synopticNote, setSynopticNote] = useState<string>("");
+
+  // --- State Analisis Sinoptik Otomatis (Gemini API) ---
+  const [isAnalyzingSynoptic, setIsAnalyzingSynoptic] =
+    useState<boolean>(false);
+  const [synopticAiError, setSynopticAiError] = useState<string | null>(null);
 
   // --- State Kontrol Produk Citra Penerbangan BMKG ---
   const [manualCycle, setManualCycle] = useState<SynopticCycle | "AUTO">(
@@ -904,6 +916,9 @@ export default function WeatherBriefTab() {
     const tempValues = metarList
       .map((m) => m.tempC)
       .filter((v): v is number => v !== null);
+    const spreadValues = metarList
+      .map((m) => m.spreadC)
+      .filter((v): v is number => v !== null);
     const windValues = metarList.map((m) => m.windGustKt ?? m.windSpeedKt);
 
     const qnhMin = qnhValues.length > 0 ? Math.min(...qnhValues) : null;
@@ -919,6 +934,8 @@ export default function WeatherBriefTab() {
 
     const tempMin = tempValues.length > 0 ? Math.min(...tempValues) : null;
     const tempMax = tempValues.length > 0 ? Math.max(...tempValues) : null;
+    const spreadMin =
+      spreadValues.length > 0 ? Math.min(...spreadValues) : null;
     const windMax = windValues.length > 0 ? Math.max(...windValues) : null;
 
     return {
@@ -927,6 +944,7 @@ export default function WeatherBriefTab() {
       qnhDelta,
       tempMin,
       tempMax,
+      spreadMin,
       windMax,
     };
   }, [metarList, firstObs, latestObs]);
@@ -945,28 +963,24 @@ export default function WeatherBriefTab() {
       ...(tafReport?.periods.flatMap((p) => p.clouds) ?? []),
     ];
 
-    const hasTsOrSq = allWx.some((w) => /(TS|SQ)/.test(w));
+    const hasTs = allWx.some((w) => /TS/.test(w));
     const hasCbOrTcu = allClouds.some(
       (c) => c.type === "CB" || c.type === "TCU",
     );
-    const convLevel: RiskLevel = hasTsOrSq
-      ? "SEVERE"
-      : hasCbOrTcu
-        ? "HIGH"
-        : "LOW";
+    const convLevel: RiskLevel = hasTs ? "SEVERE" : hasCbOrTcu ? "HIGH" : "LOW";
     const convDim: RiskDimension = {
       key: "convection",
-      titleId: "Konveksi (CB / TS / SQ)",
-      titleEn: "Convection (CB / TS / SQ)",
+      titleId: "Konveksi (CB / TS)",
+      titleEn: "Convection (CB / TS)",
       level: convLevel,
       score: convLevel === "SEVERE" ? 4 : convLevel === "HIGH" ? 3 : 1,
-      summaryId: hasTsOrSq
+      summaryId: hasTs
         ? "Terdeteksi badai guntur (TS) pada observasi maupun periode prakiraan TAF."
         : hasCbOrTcu
           ? "Terdeteksi pertumbuhan awan Cumulonimbus (CB) atau Towering Cumulus (TCU)."
           : "Tidak terdeteksi aktivitas awan konvektif signifikan.",
-      summaryEn: hasTsOrSq
-        ? "Active thunderstorm (TS) or squall activity detected in current observation or TAF periods."
+      summaryEn: hasTs
+        ? "Active thunderstorm (TS) activity detected in current observation or TAF periods."
         : hasCbOrTcu
           ? "Cumulonimbus (CB) or Towering Cumulus (TCU) development detected."
           : "No significant convective cloud activity detected.",
@@ -1007,7 +1021,7 @@ export default function WeatherBriefTab() {
               ? 2
               : 1,
       summaryId: latestObs
-        ? `Kategori penerbangan aktual ${worstCat} (jarak pandang ${latestObs.visibilityM >= 9999 ? "≥ 10 km" : `${latestObs.visibilityM.toLocaleString()} m`}${latestObs.ceilingFt !== null ? `, ceiling ${latestObs.ceilingFt.toLocaleString()} ft` : ", tanpa ceiling rendah"}).`
+        ? `Kategori penerbangan aktual ${worstCat} (jarak pandang ${latestObs.visibilityM >= 9999 ? "≥ 10 km" : `${formatAngkaId(latestObs.visibilityM)} m`}${latestObs.ceilingFt !== null ? `, ceiling ${formatAngkaId(latestObs.ceilingFt)} ft` : ", tanpa ceiling rendah"}).`
         : "Menunggu input data pengamatan METAR/SPECI.",
       summaryEn: latestObs
         ? `Current flight category ${worstCat} (prevailing visibility ${latestObs.visibilityM >= 9999 ? "10 km or more" : `${latestObs.visibilityM} m`}${latestObs.ceilingFt !== null ? `, ceiling ${latestObs.ceilingFt} ft` : ", no low ceiling"}).`
@@ -1160,7 +1174,7 @@ export default function WeatherBriefTab() {
       const visId =
         latestObs.visibilityM >= 9999
           ? "10 kilometer atau lebih"
-          : `${latestObs.visibilityM.toLocaleString()} meter`;
+          : `${formatAngkaId(latestObs.visibilityM)} meter`;
       const windId =
         latestObs.windSpeedKt === 0
           ? "Angin permukaan berada dalam kondisi tenang (calm)."
@@ -1178,7 +1192,7 @@ export default function WeatherBriefTab() {
           ? `Kondisi perawanan terdiri atas lapisan ${latestObs.clouds
               .map(
                 (c) =>
-                  `${c.cover} pada ketinggian dasar awan ${c.baseFt.toLocaleString()} kaki${
+                  `${c.cover} pada ketinggian dasar awan ${formatAngkaId(c.baseFt)} kaki${
                     c.type ? ` (jenis awan ${c.type})` : ""
                   }`,
               )
@@ -1238,7 +1252,7 @@ export default function WeatherBriefTab() {
         const vStr =
           p.visibilityM >= 9999
             ? "jarak pandang 10 km atau lebih"
-            : `jarak pandang ${p.visibilityM.toLocaleString()} meter`;
+            : `jarak pandang ${formatAngkaId(p.visibilityM)} meter`;
         const wxStr =
           p.weatherCodes.length > 0
             ? `disertai ${p.weatherCodes.map(describeWeatherCodeId).join(", ")}`
@@ -1248,7 +1262,7 @@ export default function WeatherBriefTab() {
             ? `perawanan ${p.clouds
                 .map(
                   (c) =>
-                    `${c.cover} ${c.baseFt.toLocaleString()} ft${
+                    `${c.cover} ${formatAngkaId(c.baseFt)} ft${
                       c.type ? ` (${c.type})` : ""
                     }`,
                 )
@@ -1430,6 +1444,44 @@ export default function WeatherBriefTab() {
     forecasterName,
   ]);
 
+  // --- Handler Analisis Sinoptik Otomatis via Gemini API ---
+  const handleGenerateSynopticAi = async () => {
+    if (isAnalyzingSynoptic) return;
+    setIsAnalyzingSynoptic(true);
+    setSynopticAiError(null);
+
+    try {
+      const res = await fetch("/api/synoptic-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          icao: detectedIcao,
+          airportName: stationInfo?.bandar_udara ?? "",
+          cycleUtc: chartParams.activeCycle,
+          dateStamp: chartParams.dateStamp,
+          highSigwxUrl: chartParams.highSigwxUrl,
+          medSigwxUrl: chartParams.medSigwxUrl,
+          windTempUrl: chartParams.windTempUrl,
+          satelliteUrl: chartParams.satelliteUrl,
+          lang: activeLang,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.ok && data.analysis) {
+        setSynopticNote(data.analysis);
+      } else {
+        setSynopticAiError(
+          data.error || "Gagal menghasilkan analisis sinoptik otomatis.",
+        );
+      }
+    } catch {
+      setSynopticAiError("Koneksi ke server analisis gagal.");
+    } finally {
+      setIsAnalyzingSynoptic(false);
+    }
+  };
+
   const handleCopyText = async (lang: "ID" | "EN") => {
     try {
       await navigator.clipboard.writeText(briefingTexts[lang]);
@@ -1465,7 +1517,9 @@ export default function WeatherBriefTab() {
                     : "—";
               const wStr = `${wDir}/${obs.windSpeedKt}${obs.windGustKt ? `G${obs.windGustKt}` : ""} kt`;
               const vStr =
-                obs.visibilityM >= 9999 ? "≥ 10 km" : `${obs.visibilityM} m`;
+                obs.visibilityM >= 9999
+                  ? "≥ 10 km"
+                  : `${formatAngkaId(obs.visibilityM)} m`;
               const tStr =
                 obs.tempC !== null && obs.dewPointC !== null
                   ? `${obs.tempC}°C / ${obs.dewPointC}°C`
@@ -1798,6 +1852,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
         <div class="sign-role">Forecaster on Duty</div>
         <div class="sign-space"></div>
         <div class="sign-name">${escapeHtml(fodDisplayName)}</div>
+        <div class="sign-station">${stametLine}</div>
       </div>
     </div>
   </div>
@@ -1809,7 +1864,6 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
     frameDoc.write(htmlDoc);
     frameDoc.close();
 
-    // Tunggu seluruh gambar di iframe selesai dimuat lalu cetak satu kali
     const images = Array.from(frameDoc.images);
     Promise.all(
       images.map((img) =>
@@ -1832,6 +1886,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
     setMetarInput("");
     setTafInput("");
     setSynopticNote("");
+    setSynopticAiError(null);
   };
 
   const overallRiskStyle = getRiskBadge(riskMatrix.overallLevel);
@@ -1902,7 +1957,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
         ref={printFrameRef}
         src="javascript:void(0)"
         title="Print Weather Briefing Frame"
-        className="fixed -left-[9999px] top-0 w-0 h-0 border-0 opacity-0 pointer-events-none"
+        className="fixed left-[9999px] top-0 w-0 h-0 border-0 opacity-0 pointer-events-none"
       />
 
       {/* ===================================================================== */}
@@ -2020,7 +2075,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
               rows={3}
               value={tafInput}
               onChange={(e) => setTafInput(e.target.value)}
-              placeholder="Paste sandi TAF aktif di sini (termasuk grup FM, BECMG, TEMPO, PROB)..."
+              placeholder="Paste sandi TAF aktif di sini..."
               className="w-full rounded-xl bg-slate-950/90 border border-slate-700 px-3 py-2 text-xs font-mono text-amber-200 focus:outline-none focus:border-sky-500"
             />
           </div>
@@ -2054,10 +2109,37 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
               />
             </div>
 
-            <div className="text-xs">
-              <label className="block text-slate-400 mb-1">
-                Catatan Analisis Sinoptik / SIGWX / Satelit (Opsional)
-              </label>
+            <div className="text-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-slate-400">
+                  Catatan Analisis Sinoptik / SIGWX / Satelit (Opsional)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGenerateSynopticAi}
+                  disabled={isAnalyzingSynoptic}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-60 border border-sky-400/40 text-[11px] font-semibold text-sky-200 transition cursor-pointer shrink-0"
+                >
+                  {isAnalyzingSynoptic ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Menganalisis Citra...
+                    </>
+                  ) : (
+                    <>
+                      <Radar className="w-3 h-3 text-sky-300" />
+                      Analisis Otomatis (SIGWX + Satelit)
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {synopticAiError && (
+                <div className="text-[11px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-lg px-2.5 py-1.5">
+                  {synopticAiError}
+                </div>
+              )}
+
               <textarea
                 rows={3}
                 value={synopticNote}
@@ -2218,7 +2300,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
         {/* ------------------------------------------------------------------- */}
         <div className="lg:col-span-7 space-y-5">
           {/* 1. KLASIFIKASI FLIGHT CATEGORY (VMC / IMC) & GRAFIK TREN SVG */}
-          <div className="bg-slate-900/85 border border-slate-700/70 rounded-2xl p-5 space-y-4">
+          <div className="bg-slate-900/85 border border-slate-700/70 rounded-2xl p-4 space-y-3">
             <div>
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-sky-400" />
@@ -2247,7 +2329,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
                     return (
                       <div
                         key={obs.id}
-                        className={`p-2.5 rounded-xl border ${badge.bg} ${badge.border}`}
+                        className={`p-2 rounded-xl border ${badge.bg} ${badge.border}`}
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-mono text-xs font-bold text-white">
@@ -2263,12 +2345,12 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
                           Vis:{" "}
                           {obs.visibilityM >= 9999
                             ? "≥10km"
-                            : `${obs.visibilityM}m`}
+                            : `${formatAngkaId(obs.visibilityM)}m`}
                         </div>
                         <div className="text-[10px] text-slate-300 font-mono">
                           Ceil:{" "}
                           {obs.ceilingFt !== null
-                            ? `${obs.ceilingFt}ft`
+                            ? `${formatAngkaId(obs.ceilingFt)}ft`
                             : "No Ceil"}
                         </div>
                       </div>
@@ -2276,8 +2358,8 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
                   })}
                 </div>
 
-                {/* 3 Grafik Garis SVG Interaktif */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                {/* 3 Grafik Garis SVG Proporsional */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-0.5">
                   <SvgTrendChart
                     title="QNH (hPa)"
                     subBadge={
@@ -2298,6 +2380,11 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
 
                   <SvgTrendChart
                     title="Spread (T − Td)"
+                    subBadge={
+                      trendStats.spreadMin !== null
+                        ? `Min ${trendStats.spreadMin}°`
+                        : undefined
+                    }
                     icon={
                       <Thermometer className="w-3.5 h-3.5 text-amber-400" />
                     }
@@ -2457,7 +2544,9 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
                             : "—"}
                         /{p.windSpeedKt}
                         {p.windGustKt ? `G${p.windGustKt}` : ""}kt • Vis{" "}
-                        {p.visibilityM >= 9999 ? "≥10km" : `${p.visibilityM}m`}
+                        {p.visibilityM >= 9999
+                          ? "≥10km"
+                          : `${formatAngkaId(p.visibilityM)}m`}
                       </div>
                     </div>
                   );
@@ -2471,7 +2560,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
             {/* Kop Resmi Stasiun */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2.5">
-                <Sparkles className="w-5 h-5 text-sky-400 shrink-0" />
+                <FileText className="w-5 h-5 text-sky-400 shrink-0" />
                 <div>
                   <h3 className="text-sm font-bold text-white">
                     {stationInfo
@@ -2519,7 +2608,7 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
                       : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
                   }`}
                 >
-                  English (ICAO Phraseology)
+                  English
                 </button>
               </div>
 

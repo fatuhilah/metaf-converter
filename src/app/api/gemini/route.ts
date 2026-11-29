@@ -1,6 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getStationByIcao } from "@/utils/stations";
+import { COOKIE_NAME, verifySessionToken } from "@/utils/authToken";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
@@ -101,7 +102,19 @@ const extractIcaoList = (dataMetar: unknown, period?: string): string[] => {
   return Array.from(codes);
 };
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  // Proteksi Autentikasi: Tolak akses jika token cookie sesi tidak valid / belum login
+  const token = req.cookies.get(COOKIE_NAME)?.value;
+  if (!verifySessionToken(token).valid) {
+    return NextResponse.json(
+      {
+        reply:
+          "Akses ditolak: Sesi tidak valid. Silakan login terlebih dahulu.",
+      },
+      { status: 401 },
+    );
+  }
+
   try {
     const body = await req.json();
     const { dataMetar, timezone, period, reportType = "METAR" } = body;

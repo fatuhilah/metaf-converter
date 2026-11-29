@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import {
   Compass,
   Wind,
@@ -17,6 +17,12 @@ import {
   RotateCcw,
   Building2,
   Plane,
+  Save,
+  Trash2,
+  Database,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { DAFTAR_STAMET_BANDARA, StametBandara } from "@/utils/stations";
 
@@ -25,14 +31,26 @@ import { DAFTAR_STAMET_BANDARA, StametBandara } from "@/utils/stations";
 // ============================================================================
 
 type RwyccCode = 6 | 5 | 3 | 2;
+type RunwaySideSuffix = "" | "L" | "R" | "C";
+
+interface SavedRunwayRecord {
+  id: string;
+  icao: string;
+  runway_number: string;
+  designator_pair: string;
+  mag_heading_primary: number;
+  mag_variation: number;
+  elevation_ft: number;
+  tora_m: number | null;
+}
 
 interface RwyccProfile {
   code: RwyccCode;
   label: string;
   description: string;
   brakingAction: string;
-  crosswindFactor: number; // Multiplier terhadap batas kering (ICAO Doc 10064 / FAA AC 91-79B)
-  maxTailwindKt: number; // Batas tailwind operasional (kt)
+  crosswindFactor: number;
+  maxTailwindKt: number;
   badgeColor: string;
 }
 
@@ -82,7 +100,7 @@ const RWYCC_PROFILES: Record<RwyccCode, RwyccProfile> = {
     label: "RWYCC 5 — WET (≤ 3 mm)",
     description: "Basah dengan lapisan air tipis ≤ 3 mm (-RA / RA / SHRA)",
     brakingAction: "Good (Baik)",
-    crosswindFactor: 0.75, // Reduksi 25% (FAA AC 91-79B / ICAO Doc 10064)
+    crosswindFactor: 0.75,
     maxTailwindKt: 10,
     badgeColor: "bg-sky-500/20 text-sky-300 border-sky-500/40",
   },
@@ -91,7 +109,7 @@ const RWYCC_PROFILES: Record<RwyccCode, RwyccProfile> = {
     label: "RWYCC 3 — SLIPPERY WET",
     description: "Basah licin / daya cengkeram menurun (Medium Braking)",
     brakingAction: "Medium (Sedang)",
-    crosswindFactor: 0.6, // Reduksi 40%
+    crosswindFactor: 0.6,
     maxTailwindKt: 5,
     badgeColor: "bg-amber-500/20 text-amber-300 border-amber-500/40",
   },
@@ -100,7 +118,7 @@ const RWYCC_PROFILES: Record<RwyccCode, RwyccProfile> = {
     label: "RWYCC 2 — STANDING WATER (> 3 mm)",
     description: "Genangan air > 3 mm (+RA / TSRA) — Risiko Aquaplaning",
     brakingAction: "Medium to Poor",
-    crosswindFactor: 0.5, // Reduksi 50%
+    crosswindFactor: 0.5,
     maxTailwindKt: 5,
     badgeColor: "bg-rose-500/20 text-rose-300 border-rose-500/40",
   },
@@ -109,22 +127,21 @@ const RWYCC_PROFILES: Record<RwyccCode, RwyccProfile> = {
 const AIRCRAFT_LIMIT_BENCHMARKS = [
   {
     category: "ICAO Aerodrome Code A/B (Light / Commuter)",
-    dryCrosswindLimit: 13, // ICAO Annex 14 Vol. I Ch. 3 (10.5 - 13 kt)
+    dryCrosswindLimit: 13,
     notes: "Cessna Caravan, Twin Otter",
   },
   {
     category: "ICAO Aerodrome Code C (Regional Turboprop / Narrow-Body)",
-    dryCrosswindLimit: 20, // ICAO Annex 14 Vol. I Ch. 3 (20 kt design limit)
+    dryCrosswindLimit: 20,
     notes: "ATR 72-600, Boeing 737, Airbus A320",
   },
   {
     category: "Operational Max Demonstrated (Commercial Jet Wet/Dry Ref)",
-    dryCrosswindLimit: 30, // Umum operasional maskapai komersial
+    dryCrosswindLimit: 30,
     notes: "B737NG / A320ceo/neo Operational Limit",
   },
 ];
 
-// Referensi Jarak Lepas Landas Standar (Sea Level, ISA 15°C, MTOW) dari Airport Planning Manual / POH
 const AIRCRAFT_TAKEOFF_PRESETS = [
   { label: "Cessna 208B", distM: 740, source: "Cessna 208B POH" },
   { label: "ATR 72-600", distM: 1333, source: "ATR 72-600 APM" },
@@ -145,17 +162,31 @@ function getReciprocalHeading(deg: number): number {
   return normalizeHeading(deg + 180);
 }
 
-function formatRunwayDesignator(deg: number): string {
+function extractSuffixFromRunwayInput(rwyInput: string): RunwaySideSuffix {
+  const m = rwyInput.toUpperCase().match(/([LRC])$/);
+  return (m ? m[1] : "") as RunwaySideSuffix;
+}
+
+function getReciprocalSuffix(suffix: RunwaySideSuffix): RunwaySideSuffix {
+  if (suffix === "L") return "R";
+  if (suffix === "R") return "L";
+  return suffix;
+}
+
+function formatRunwayDesignator(
+  deg: number,
+  suffix: RunwaySideSuffix = "",
+): string {
   const rounded = Math.round(normalizeHeading(deg) / 10);
   const num = rounded === 0 ? 36 : rounded;
-  return num.toString().padStart(2, "0");
+  return `${num.toString().padStart(2, "0")}${suffix}`;
 }
 
 function detectRwyccFromWeather(weatherCodes: string[]): RwyccCode {
   const joined = weatherCodes.join(" ");
-  if (/(\+RA|\+TSRA|TSRA|\+SHRA)/.test(joined)) return 2; // Standing water potential
-  if (/(RA|SHRA|DZ|TS)/.test(joined)) return 5; // Wet <= 3mm
-  return 6; // Dry
+  if (/(\+RA|\+TSRA|TSRA|\+SHRA)/.test(joined)) return 2;
+  if (/(RA|SHRA|DZ|TS)/.test(joined)) return 5;
+  return 6;
 }
 
 function findStationByIcao(icaoCode: string): StametBandara | null {
@@ -372,8 +403,9 @@ export default function RunwayWindTab() {
   );
   const [selectedPeriodIdx, setSelectedPeriodIdx] = useState<number>(0);
 
-  // --- Konfigurasi Landasan Mandiri (Netral / Kosong di Awal) ---
+  // --- Konfigurasi Landasan Mandiri + Database Supabase ---
   const [showAipHelp, setShowAipHelp] = useState<boolean>(false);
+  const [runwayIcaoInput, setRunwayIcaoInput] = useState<string>("");
   const [runwayNumberInput, setRunwayNumberInput] = useState<string>("");
   const [magHeadingPrimary, setMagHeadingPrimary] = useState<number>(360);
   const [activeEnd, setActiveEnd] = useState<"PRIMARY" | "RECIPROCAL">(
@@ -382,6 +414,18 @@ export default function RunwayWindTab() {
   const [magVariation, setMagVariation] = useState<number>(0);
   const [elevationFt, setElevationFt] = useState<number>(0);
   const [runwayLengthM, setRunwayLengthM] = useState<string>("");
+
+  // --- State Supabase Saved Runways ---
+  const [savedRunways, setSavedRunways] = useState<SavedRunwayRecord[]>([]);
+  const [selectedSavedId, setSelectedSavedId] = useState<string>("");
+  const [isLoadingRunways, setIsLoadingRunways] = useState<boolean>(false);
+  const [isSavingRunway, setIsSavingRunway] = useState<boolean>(false);
+  const [isDeletingRunway, setIsDeletingRunway] = useState<boolean>(false);
+  const [isSavedPanelOpen, setIsSavedPanelOpen] = useState<boolean>(false);
+  const [runwayDbMessage, setRunwayDbMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // --- Parameter Cuaca & Simulasi Manual (Netral di Awal) ---
   const [windDir, setWindDir] = useState<number>(360);
@@ -395,11 +439,173 @@ export default function RunwayWindTab() {
   const [rwycc, setRwycc] = useState<RwyccCode>(6);
   const [baseTakeoffDistM, setBaseTakeoffDistM] = useState<string>("");
 
-  // --- Handler: Auto-Heading dari Nomor Runway ---
+  // --- Terapkan Record Runway dari Supabase ke Form ---
+  const applySavedRunway = useCallback((rec: SavedRunwayRecord) => {
+    setSelectedSavedId(rec.id);
+    setRunwayIcaoInput(rec.icao);
+    setRunwayNumberInput(rec.runway_number);
+    setMagHeadingPrimary(normalizeHeading(rec.mag_heading_primary));
+    setMagVariation(Number(rec.mag_variation) || 0);
+    setElevationFt(Number(rec.elevation_ft) || 0);
+    setRunwayLengthM(rec.tora_m !== null ? String(rec.tora_m) : "");
+    setActiveEnd("PRIMARY");
+  }, []);
+
+  // --- Muat Daftar Runway Tersimpan dari Supabase saat Tab Dibuka ---
+  const fetchSavedRunways = useCallback(async () => {
+    setIsLoadingRunways(true);
+    try {
+      const res = await fetch("/api/runways", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.runways)) {
+        setSavedRunways(data.runways);
+      }
+    } catch {
+      // Abaikan diam-diam jika offline
+    } finally {
+      setIsLoadingRunways(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSavedRunways();
+  }, [fetchSavedRunways]);
+
+  // --- Filter Dropdown Runway Tersimpan berdasarkan ICAO Input ---
+  const filteredSavedRunways = useMemo(() => {
+    const cleanIcao = runwayIcaoInput.trim().toUpperCase();
+    if (!cleanIcao) return savedRunways;
+    const matches = savedRunways.filter((r) => r.icao.startsWith(cleanIcao));
+    return matches.length > 0 ? matches : savedRunways;
+  }, [savedRunways, runwayIcaoInput]);
+
+  // --- Kalkulasi Designator Kedua Ujung Runway (Termasuk L/R/C) ---
+  const primarySuffix = extractSuffixFromRunwayInput(runwayNumberInput);
+  const reciprocalSuffix = getReciprocalSuffix(primarySuffix);
+  const primaryDesignator = formatRunwayDesignator(
+    magHeadingPrimary,
+    primarySuffix,
+  );
+  const reciprocalHeading = getReciprocalHeading(magHeadingPrimary);
+  const reciprocalDesignator = formatRunwayDesignator(
+    reciprocalHeading,
+    reciprocalSuffix,
+  );
+
+  // --- Handler: Simpan atau Edit (Upsert) ke Supabase ---
+  const handleSaveOrUpdateRunway = async () => {
+    const cleanIcao = runwayIcaoInput.trim().toUpperCase();
+    const cleanedRaw = runwayNumberInput
+      .toUpperCase()
+      .replace(/[^0-9LRC]/g, "");
+    const match = cleanedRaw.match(/^(\d{1,2})([LRC]?)$/);
+    const rwyNumStr = match
+      ? `${match[1].padStart(2, "0")}${match[2]}`
+      : primaryDesignator;
+    const pairLabel = `${primaryDesignator}/${reciprocalDesignator}`;
+
+    setRunwayDbMessage(null);
+    setIsSavingRunway(true);
+
+    try {
+      const res = await fetch("/api/runways", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          icao: cleanIcao,
+          runway_number: rwyNumStr,
+          designator_pair: pairLabel,
+          mag_heading_primary: magHeadingPrimary,
+          mag_variation: magVariation,
+          elevation_ft: elevationFt,
+          tora_m: runwayLengthM.trim() !== "" ? Number(runwayLengthM) : null,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.ok && data.runway) {
+        const saved: SavedRunwayRecord = data.runway;
+        setSavedRunways((prev) => {
+          const filtered = prev.filter((item) => item.id !== saved.id);
+          return [...filtered, saved].sort((a, b) =>
+            `${a.icao}-${a.runway_number}`.localeCompare(
+              `${b.icao}-${b.runway_number}`,
+            ),
+          );
+        });
+        setSelectedSavedId(saved.id);
+        setRunwayNumberInput(saved.runway_number);
+        setRunwayDbMessage({
+          type: "success",
+          text: `Tersimpan: ${saved.icao} RWY ${saved.designator_pair}`,
+        });
+        setTimeout(() => setRunwayDbMessage(null), 3000);
+      } else {
+        setRunwayDbMessage({
+          type: "error",
+          text: data.error || "Gagal menyimpan data runway.",
+        });
+      }
+    } catch {
+      setRunwayDbMessage({
+        type: "error",
+        text: "Koneksi ke server Supabase gagal.",
+      });
+    } finally {
+      setIsSavingRunway(false);
+    }
+  };
+
+  // --- Handler: Hapus Profil Runway dari Supabase ---
+  const handleDeleteSavedRunway = async () => {
+    if (!selectedSavedId || isDeletingRunway) return;
+    setIsDeletingRunway(true);
+    setRunwayDbMessage(null);
+
+    try {
+      const res = await fetch(
+        `/api/runways?id=${encodeURIComponent(selectedSavedId)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        setSavedRunways((prev) =>
+          prev.filter((item) => item.id !== selectedSavedId),
+        );
+        setSelectedSavedId("");
+        setRunwayDbMessage({
+          type: "success",
+          text: "Profil runway berhasil dihapus.",
+        });
+        setTimeout(() => setRunwayDbMessage(null), 3000);
+      } else {
+        setRunwayDbMessage({
+          type: "error",
+          text: data.error || "Gagal menghapus profil runway.",
+        });
+      }
+    } catch {
+      setRunwayDbMessage({
+        type: "error",
+        text: "Koneksi ke server Supabase gagal.",
+      });
+    } finally {
+      setIsDeletingRunway(false);
+    }
+  };
+
+  // --- Handler: Auto-Heading dari Nomor Runway (Mendukung 01-36 + L/R/C) ---
   const handleRunwayNumberChange = (val: string) => {
-    const cleaned = val.replace(/[^0-9]/g, "").slice(0, 2);
-    setRunwayNumberInput(cleaned);
-    const num = parseInt(cleaned, 10);
+    const upper = val.toUpperCase().replace(/[^0-9LRC]/g, "");
+    const match = upper.match(/^(\d{0,2})([LRC]?)/);
+    const formatted = match ? `${match[1]}${match[2]}` : "";
+    setRunwayNumberInput(formatted);
+    setSelectedSavedId("");
+
+    const num = match && match[1] ? parseInt(match[1], 10) : NaN;
     if (!isNaN(num) && num >= 1 && num <= 36) {
       setMagHeadingPrimary(num * 10);
     }
@@ -429,6 +635,16 @@ export default function RunwayWindTab() {
     if (res.periods.length > 0) {
       applyPeriodToSimulator(res.periods[0]);
     }
+
+    if (res.icao) {
+      setRunwayIcaoInput(res.icao);
+      const matched = savedRunways.find((r) => r.icao === res.icao);
+      if (matched) {
+        applySavedRunway(matched);
+      } else {
+        setSelectedSavedId("");
+      }
+    }
   };
 
   const handleResetAll = () => {
@@ -454,10 +670,6 @@ export default function RunwayWindTab() {
   };
 
   // --- Kalkulasi Vektor Angin Kedua Ujung Runway ---
-  const primaryDesignator = formatRunwayDesignator(magHeadingPrimary);
-  const reciprocalHeading = getReciprocalHeading(magHeadingPrimary);
-  const reciprocalDesignator = formatRunwayDesignator(reciprocalHeading);
-
   const primaryWind = useMemo(
     () =>
       calculateWindComponents(
@@ -553,6 +765,11 @@ export default function RunwayWindTab() {
   const windArrowAngle = isVariableWind
     ? activeHeading
     : normalizeHeading(windDir - magVariation);
+
+  const runwayStationInfo = useMemo(
+    () => findStationByIcao(runwayIcaoInput),
+    [runwayIcaoInput],
+  );
 
   return (
     <div className="space-y-6 text-slate-100">
@@ -704,7 +921,7 @@ export default function RunwayWindTab() {
             )}
           </div>
 
-          {/* 2. KONFIGURASI FISIK LANDASAN (MANDIRI + SMART DEFAULTS) */}
+          {/* 2. KONFIGURASI FISIK LANDASAN (MANDIRI + SUPABASE PRESETS) */}
           <div className="bg-slate-900/80 border border-slate-700/70 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-slate-200 flex items-center gap-2">
@@ -741,18 +958,178 @@ export default function RunwayWindTab() {
               </div>
             )}
 
+            {/* Bar Database Runway Tersimpan (Collapsible) */}
+            <div className="p-2.5 rounded-xl bg-slate-950/85 border border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSavedPanelOpen((prev) => !prev)}
+                  className="flex items-center gap-1.5 text-left text-[11px] font-semibold text-sky-300 hover:text-sky-200 transition cursor-pointer"
+                >
+                  <Database className="w-3.5 h-3.5 shrink-0" />
+                  <span>Profil Runway Tersimpan (ICAO)</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    ({savedRunways.length})
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  {isLoadingRunways && (
+                    <span className="text-[10px] text-slate-400 inline-flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Memuat...
+                    </span>
+                  )}
+                  {!isSavedPanelOpen && selectedSavedId && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                      {runwayIcaoInput} • {primaryDesignator}/
+                      {reciprocalDesignator}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsSavedPanelOpen((prev) => !prev)}
+                    title={
+                      isSavedPanelOpen ? "Minimize panel" : "Buka panel profil"
+                    }
+                    className="p-1 rounded-md bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-700/80 transition cursor-pointer"
+                  >
+                    {isSavedPanelOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {isSavedPanelOpen && (
+                <>
+                  <div className="grid grid-cols-12 gap-2 pt-0.5">
+                    <div className="col-span-4">
+                      <input
+                        type="text"
+                        maxLength={4}
+                        value={runwayIcaoInput}
+                        onChange={(e) => {
+                          const val = e.target.value
+                            .replace(/[^a-zA-Z]/g, "")
+                            .toUpperCase();
+                          setRunwayIcaoInput(val);
+                          setSelectedSavedId("");
+                        }}
+                        placeholder="ICAO (WALS)"
+                        className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 font-mono uppercase text-white focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="col-span-8">
+                      <select
+                        value={selectedSavedId}
+                        onChange={(e) => {
+                          const id = e.target.value;
+                          if (!id) {
+                            setSelectedSavedId("");
+                            return;
+                          }
+                          const found = savedRunways.find((r) => r.id === id);
+                          if (found) applySavedRunway(found);
+                        }}
+                        className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-white focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="">
+                          {filteredSavedRunways.length > 0
+                            ? `-- Pilih dari ${filteredSavedRunways.length} Runway Tersimpan --`
+                            : "-- Belum ada data runway tersimpan --"}
+                        </option>
+                        {filteredSavedRunways.map((r) => {
+                          const st = findStationByIcao(r.icao);
+                          return (
+                            <option key={r.id} value={r.id}>
+                              {r.icao} • RWY {r.designator_pair} (
+                              {String(r.mag_heading_primary).padStart(3, "0")}°M
+                              {r.tora_m ? `, ${r.tora_m}m` : ""})
+                              {st ? ` — ${st.bandar_udara}` : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  {runwayStationInfo && (
+                    <div className="text-[10.5px] text-slate-400">
+                      Bandara:{" "}
+                      <span className="text-slate-200 font-medium">
+                        {runwayStationInfo.bandar_udara}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSaveOrUpdateRunway}
+                        disabled={
+                          isSavingRunway || runwayIcaoInput.trim().length !== 4
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/85 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        {isSavingRunway ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Save className="w-3 h-3" />
+                        )}
+                        {selectedSavedId ? "Update Profil" : "Simpan Profil"}
+                      </button>
+
+                      {selectedSavedId && (
+                        <button
+                          type="button"
+                          onClick={handleDeleteSavedRunway}
+                          disabled={isDeletingRunway}
+                          title="Hapus profil runway ini dari database"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-950/80 hover:bg-rose-900 border border-rose-500/40 text-rose-200 text-[11px] font-semibold transition cursor-pointer"
+                        >
+                          {isDeletingRunway ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+
+                    {runwayDbMessage && (
+                      <span
+                        className={`text-[10.5px] font-medium ${
+                          runwayDbMessage.type === "success"
+                            ? "text-emerald-300"
+                            : "text-rose-300"
+                        }`}
+                      >
+                        {runwayDbMessage.text}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-3 text-xs">
-              {/* Nomor Runway (Auto-tebak Heading) */}
+              {/* Nomor Runway (Mendukung 01-36 + L/R/C) */}
               <div>
                 <label className="block text-slate-400 mb-1">
-                  Nomor Runway (01–36)
+                  Nomor Runway (01–36 / L,R,C)
                 </label>
                 <input
                   type="text"
+                  maxLength={3}
                   value={runwayNumberInput}
                   onChange={(e) => handleRunwayNumberChange(e.target.value)}
-                  placeholder="Misal: 04"
-                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-white focus:border-sky-500 focus:outline-none"
+                  placeholder="Misal: 04 atau 07L"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono uppercase text-white focus:border-sky-500 focus:outline-none"
                 />
                 <span className="text-[10px] text-slate-500">
                   Otomatis set arah {primaryDesignator}/{reciprocalDesignator}
@@ -1317,7 +1694,6 @@ export default function RunwayWindTab() {
               </h3>
             </div>
 
-            {/* 3 Metrik Murni Meteorologi & Aerodinamika (Tanpa Butuh Data Pesawat) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800">
                 <div className="text-[11px] text-slate-400">
@@ -1358,7 +1734,6 @@ export default function RunwayWindTab() {
               </div>
             </div>
 
-            {/* Simulasi Opsional Jarak Pesawat dengan Quick-Fill Referensi Pabrikan */}
             <div className="pt-3 border-t border-slate-800/80 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
@@ -1388,7 +1763,6 @@ export default function RunwayWindTab() {
                 </div>
               </div>
 
-              {/* Tombol Quick-Fill Referensi Pabrikan */}
               <div className="flex flex-wrap gap-1.5">
                 {AIRCRAFT_TAKEOFF_PRESETS.map((ac) => (
                   <button
@@ -1407,7 +1781,6 @@ export default function RunwayWindTab() {
                 ))}
               </div>
 
-              {/* Hasil Estimasi Jarak & Sisa Margin (Muncul saat user mengisi/memilih pesawat) */}
               {performanceMetrics.requiredRunwayM !== null && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="p-3 rounded-xl bg-slate-950/90 border border-slate-800 flex items-center justify-between">
@@ -1469,7 +1842,6 @@ export default function RunwayWindTab() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs text-slate-300">
-          {/* 1. ICAO Doc 9837 */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-sky-300">
               ICAO Doc 9837 (2nd Edition)
@@ -1483,7 +1855,6 @@ export default function RunwayWindTab() {
             </p>
           </div>
 
-          {/* 2. ICAO Annex 14 */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-sky-300">
               ICAO Annex 14, Vol. I (Amendment 18)
@@ -1495,7 +1866,6 @@ export default function RunwayWindTab() {
             </p>
           </div>
 
-          {/* 3. ICAO Doc 10064 */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-sky-300">ICAO Doc 10064</div>
             <p className="text-[11px] text-slate-400 mt-1">
@@ -1505,7 +1875,6 @@ export default function RunwayWindTab() {
             </p>
           </div>
 
-          {/* 4. FAA AC 150/5300-13B */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-amber-300">
               FAA AC 150/5300-13B (Change 1)
@@ -1517,7 +1886,6 @@ export default function RunwayWindTab() {
             </p>
           </div>
 
-          {/* 5. FAA AC 91-79B */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-amber-300">FAA AC 91-79B</div>
             <p className="text-[11px] text-slate-400 mt-1">
@@ -1527,7 +1895,6 @@ export default function RunwayWindTab() {
             </p>
           </div>
 
-          {/* 6. FAA-H-8083-25C */}
           <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800">
             <div className="font-semibold text-amber-300">
               FAA-H-8083-25C (Chapter 11)
