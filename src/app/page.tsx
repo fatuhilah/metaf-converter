@@ -42,63 +42,48 @@ export default function Home() {
   // State Navigasi Tab
   const [activeTab, setActiveTab] = useState("METAR_TABLE");
 
-  // Helper: Paksa Logout karena Sesi Habis
-  const expireSession = useCallback(() => {
-    setIsAuthenticated(false);
-    setPassword("");
-    setShowPassword(false);
-    setLoginError(false);
-    setSessionExpired(true);
-    localStorage.removeItem("authAviationWeb");
-    localStorage.removeItem("authAviationLoginTime");
+  // 1. Verifikasi token sesi ke server saat halaman dibuka / focus / berkala
+  const verifyServerSession = useCallback(async (isInitial = false) => {
+    try {
+      const res = await fetch("/api/auth", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const data = await res.json();
+
+      if (res.ok && data.ok) {
+        setIsAuthenticated(true);
+      } else {
+        setIsAuthenticated(false);
+        if (!isInitial && data.expired) {
+          setSessionExpired(true);
+        }
+      }
+    } catch {
+      setIsAuthenticated(false);
+    } finally {
+      if (isInitial) setIsCheckingAuth(false);
+    }
   }, []);
 
-  // 1. Cek localStorage & batas waktu 24 jam saat web pertama kali dibuka
   useEffect(() => {
-    const savedAuth = localStorage.getItem("authAviationWeb");
-    const savedLoginTime = localStorage.getItem("authAviationLoginTime");
+    verifyServerSession(true);
+  }, [verifyServerSession]);
 
-    if (savedAuth === "true") {
-      const loginTimestamp = savedLoginTime ? Number(savedLoginTime) : 0;
-      const isExpired =
-        !loginTimestamp || Date.now() - loginTimestamp >= SESSION_DURATION_MS;
-
-      if (isExpired) {
-        expireSession();
-      } else {
-        setIsAuthenticated(true);
-      }
-    }
-    setIsCheckingAuth(false);
-  }, [expireSession]);
-
-  // 2. Pantau sisa waktu 24 jam secara real-time + saat tab aktif/laptop bangun dari sleep
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    const verifySession = () => {
-      const savedLoginTime = localStorage.getItem("authAviationLoginTime");
-      const loginTimestamp = savedLoginTime ? Number(savedLoginTime) : 0;
+    const interval = setInterval(() => verifyServerSession(false), 30000);
+    const onFocus = () => verifyServerSession(false);
 
-      if (
-        !loginTimestamp ||
-        Date.now() - loginTimestamp >= SESSION_DURATION_MS
-      ) {
-        expireSession();
-      }
-    };
-
-    const checkSessionInterval = setInterval(verifySession, 10000);
-    window.addEventListener("focus", verifySession);
-    document.addEventListener("visibilitychange", verifySession);
-
+    window.addEventListener("focus", onFocus);
     return () => {
-      clearInterval(checkSessionInterval);
-      window.removeEventListener("focus", verifySession);
-      document.removeEventListener("visibilitychange", verifySession);
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
     };
-  }, [isAuthenticated, expireSession]);
+  }, [isAuthenticated, verifyServerSession]);
 
+  // 2. Login meminta token HttpOnly Cookie dari server
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password || isLoggingIn) return;
@@ -117,8 +102,7 @@ export default function Home() {
         setIsAuthenticated(true);
         setLoginError(false);
         setSessionExpired(false);
-        localStorage.setItem("authAviationWeb", "true");
-        localStorage.setItem("authAviationLoginTime", Date.now().toString());
+        setPassword("");
       } else {
         setLoginError(true);
         setSessionExpired(false);
@@ -133,14 +117,16 @@ export default function Home() {
     }
   };
 
-  // Fungsi Logout Manual
-  const handleLogout = () => {
-    setIsAuthenticated(false);
-    setPassword("");
-    setShowPassword(false);
-    setSessionExpired(false);
-    localStorage.removeItem("authAviationWeb");
-    localStorage.removeItem("authAviationLoginTime");
+  // 3. Logout menghapus token cookie di server
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth", { method: "DELETE" });
+    } finally {
+      setIsAuthenticated(false);
+      setPassword("");
+      setShowPassword(false);
+      setSessionExpired(false);
+    }
   };
 
   // Tampilkan layar kosong sebentar pas ngecek memori (hindari glitch tampilan)
@@ -172,7 +158,8 @@ export default function Home() {
               Welcome to METAF
             </h1>
             <p className="text-white/90 text-xs md:text-sm mt-1.5 font-medium drop-shadow-[0_1px_6px_rgba(0,0,0,0.4)]">
-              Sistem Pengolah &amp; Interpretasi Meteorologi Penerbangan
+              Sistem Pengolah &amp; Interpretasi Data Meteorologi Penerbangan
+              (METAR/SPECI/TAF)
             </p>
           </div>
 
@@ -225,9 +212,11 @@ export default function Home() {
 
             <button
               type="submit"
-              className="w-full bg-linear-to-r from-[#b84a39] via-[#c85543] to-[#9e3a2b] hover:from-[#c95644] hover:via-[#d66350] hover:to-[#b04232] text-white font-bold py-3.5 rounded-xl shadow-[0_10px_25px_rgba(158,58,43,0.45)] border border-white/30 flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
+              disabled={isLoggingIn}
+              className="w-full bg-linear-to-r from-[#b84a39] via-[#c85543] to-[#9e3a2b] hover:from-[#c95644] hover:via-[#d66350] hover:to-[#b04232] disabled:opacity-60 text-white font-bold py-3.5 rounded-xl shadow-[0_10px_25px_rgba(158,58,43,0.45)] border border-white/30 flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer"
             >
-              Masuk Sistem <ArrowRight size={18} />
+              {isLoggingIn ? "Memverifikasi..." : "Masuk Sistem"}{" "}
+              <ArrowRight size={18} />
             </button>
           </form>
 
