@@ -1852,7 +1852,6 @@ ${escapeHtml(tafInput.trim() || "—")}</div>
         <div class="sign-role">Forecaster on Duty</div>
         <div class="sign-space"></div>
         <div class="sign-name">${escapeHtml(fodDisplayName)}</div>
-        <div class="sign-station">${stametLine}</div>
       </div>
     </div>
   </div>
