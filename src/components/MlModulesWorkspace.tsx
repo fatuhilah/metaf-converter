@@ -23,10 +23,14 @@ import {
   Table2,
   Image as ImageIcon,
   Check,
+  Sparkles,
+  Download,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import {
   runMultiEngineInference,
+  parseCombinationString,
+  clearOnnxSessionCache,
   EngineKey,
   HybridPredictionOutput,
   HybridMetarRecord,
@@ -158,25 +162,62 @@ const ENGINE_CHIPS: {
   },
 ];
 
+interface RegressionMetricRow {
+  r2: number;
+  mae: number;
+  rmse: number;
+  corr?: number;
+  crmse?: number;
+  mbe?: number;
+  std?: number;
+  nModels?: number;
+  label?: string;
+}
+
+interface VerificationMetricRow {
+  pod: number;
+  far: number;
+  pofd?: number;
+  sr?: number;
+  csi: number;
+  tss: number;
+  hss?: number;
+  f1?: number;
+  bias?: number;
+  roc_auc?: number;
+  pr_auc?: number;
+  acc?: number;
+  nModels?: number;
+  label?: string;
+}
+
+interface ModuleEvalPayload {
+  bestCombination?: string;
+  regression?: Record<string, RegressionMetricRow>;
+  verification?: {
+    eventLabel: string;
+    [modelName: string]: string | VerificationMetricRow;
+  };
+  ablation15Regression?: Record<string, RegressionMetricRow>;
+  ablation15Verification?: Record<string, VerificationMetricRow>;
+  featureImportance?: { name: string; importance: number }[];
+}
+
 interface StationScientificMetrics {
   icao: string;
   totalSamples: number;
   trainSamples: number;
   testSamples: number;
-  modules: Record<
-    string,
-    {
-      regression?: Record<string, { r2: number; mae: number; rmse: number }>;
-      verification?: {
-        eventLabel: string;
-        [modelName: string]:
-          | string
-          | { pod: number; far: number; csi: number; tss: number };
-      };
-      featureImportance?: { name: string; importance: number }[];
-    }
-  >;
+  modules: Record<string, ModuleEvalPayload>;
 }
+
+type Q1GalleryKey =
+  | "MODULE_MAIN"
+  | "LEADERBOARD"
+  | "TAYLOR"
+  | "ROEBBER"
+  | "ABLATION_FI"
+  | "CORR";
 
 function TimeSeriesForecastChart({
   chartData,
@@ -461,6 +502,12 @@ export default function MlModulesWorkspace({
     "CNN",
   ]);
 
+  const [tableViewMode, setTableViewMode] = useState<"SUMMARY" | "ABLATION_15">(
+    "SUMMARY",
+  );
+  const [activeGalleryTab, setActiveGalleryTab] =
+    useState<Q1GalleryKey>("MODULE_MAIN");
+
   const activeModelMeta =
     ML_MODELS.find((m) => m.key === selectedModel) || ML_MODELS[0];
   const ActiveModelIcon = activeModelMeta.icon;
@@ -472,9 +519,23 @@ export default function MlModulesWorkspace({
     LSTM: null,
     CNN: null,
   });
+
+  // URL 7 Grafik Q1/Q2 + 1 Tabel CSV Mentah dari Google Colab
   const [evalChartUrl, setEvalChartUrl] = useState<string | null>(null);
   const [tscbChartUrl, setTscbChartUrl] = useState<string | null>(null);
   const [corrChartUrl, setCorrChartUrl] = useState<string | null>(null);
+  const [taylorChartUrl, setTaylorChartUrl] = useState<string | null>(null);
+  const [roebberChartUrl, setRoebberChartUrl] = useState<string | null>(null);
+  const [leaderboardChartUrl, setLeaderboardChartUrl] = useState<string | null>(
+    null,
+  );
+  const [ablationFiChartUrl, setAblationFiChartUrl] = useState<string | null>(
+    null,
+  );
+  const [leaderboardCsvUrl, setLeaderboardCsvUrl] = useState<string | null>(
+    null,
+  );
+
   const [stationMetrics, setStationMetrics] =
     useState<StationScientificMetrics | null>(null);
   const [isCheckingModel, setIsCheckingModel] = useState(false);
@@ -499,6 +560,10 @@ export default function MlModulesWorkspace({
     });
   };
 
+  const applyCombinationString = (comboStr: string) => {
+    setSelectedEngines(parseCombinationString(comboStr));
+  };
+
   const getCombinationBadge = () => {
     const n = selectedEngines.length;
     if (n === 1) return `Mode Single (${selectedEngines[0]})`;
@@ -512,6 +577,11 @@ export default function MlModulesWorkspace({
       setEvalChartUrl(null);
       setTscbChartUrl(null);
       setCorrChartUrl(null);
+      setTaylorChartUrl(null);
+      setRoebberChartUrl(null);
+      setLeaderboardChartUrl(null);
+      setAblationFiChartUrl(null);
+      setLeaderboardCsvUrl(null);
       setStationMetrics(null);
       return;
     }
@@ -530,7 +600,7 @@ export default function MlModulesWorkspace({
           const res = await fetch(urlWithTs, { method: "HEAD" });
           if (res.ok) return urlWithTs;
         } catch {
-          // lanjut
+          // lanjut kandidat berikutnya
         }
       }
       return null;
@@ -542,9 +612,14 @@ export default function MlModulesWorkspace({
         uRf,
         uLstm,
         uCnn,
-        foundPng,
+        foundVisPng,
         foundTscbPng,
         foundCorrPng,
+        foundTaylorPng,
+        foundRoebberPng,
+        foundLeaderboardPng,
+        foundAblationFiPng,
+        foundCsvUrl,
         foundJsonUrl,
       ] = await Promise.all([
         resolvePublicUrl([
@@ -557,6 +632,11 @@ export default function MlModulesWorkspace({
         resolvePublicUrl([`eval_chart_${pfx}.png`]),
         resolvePublicUrl([`eval_tscb_${pfx}.png`]),
         resolvePublicUrl([`eval_corr_${pfx}.png`]),
+        resolvePublicUrl([`eval_taylor_${pfx}.png`]),
+        resolvePublicUrl([`eval_roebber_${pfx}.png`]),
+        resolvePublicUrl([`eval_leaderboard_${pfx}.png`]),
+        resolvePublicUrl([`eval_ablation_fi_${pfx}.png`]),
+        resolvePublicUrl([`table_verification_15combos_${pfx}.csv`]),
         resolvePublicUrl([`metrics_${pfx}.json`]),
       ]);
 
@@ -566,9 +646,14 @@ export default function MlModulesWorkspace({
         LSTM: uLstm,
         CNN: uCnn,
       });
-      setEvalChartUrl(foundPng);
+      setEvalChartUrl(foundVisPng);
       setTscbChartUrl(foundTscbPng);
       setCorrChartUrl(foundCorrPng);
+      setTaylorChartUrl(foundTaylorPng);
+      setRoebberChartUrl(foundRoebberPng);
+      setLeaderboardChartUrl(foundLeaderboardPng);
+      setAblationFiChartUrl(foundAblationFiPng);
+      setLeaderboardCsvUrl(foundCsvUrl);
 
       if (foundJsonUrl) {
         const jRes = await fetch(foundJsonUrl);
@@ -601,13 +686,18 @@ export default function MlModulesWorkspace({
 
     const validFiles = files.filter((f) => {
       const n = f.name.toLowerCase();
-      return n.endsWith(".onnx") || n.endsWith(".json") || n.endsWith(".png");
+      return (
+        n.endsWith(".onnx") ||
+        n.endsWith(".json") ||
+        n.endsWith(".png") ||
+        n.endsWith(".csv")
+      );
     });
 
     if (validFiles.length === 0) {
       setModelUploadFeedback({
         type: "error",
-        text: "Pilih file .onnx, metrics_<icao>.json, atau eval_*.png hasil ekstrak ZIP Colab.",
+        text: "Pilih file .onnx, metrics_<icao>.json, eval_*.png, atau table_verification_*.csv hasil ekstrak ZIP Colab.",
       });
       return;
     }
@@ -621,7 +711,7 @@ export default function MlModulesWorkspace({
     try {
       for (const file of validFiles) {
         const lower = file.name.toLowerCase();
-        const matchIcao = lower.match(/_([a-z]{4})\.(onnx|json|png)$/);
+        const matchIcao = lower.match(/_([a-z]{4})\.(onnx|json|png|csv)$/);
         if (matchIcao) {
           detectedIcao = matchIcao[1].toUpperCase();
         }
@@ -630,7 +720,9 @@ export default function MlModulesWorkspace({
           ? "application/json"
           : lower.endsWith(".png")
             ? "image/png"
-            : "application/octet-stream";
+            : lower.endsWith(".csv")
+              ? "text/csv"
+              : "application/octet-stream";
 
         const { error } = await supabase.storage
           .from("ml_models")
@@ -643,9 +735,12 @@ export default function MlModulesWorkspace({
         uploadedCount++;
       }
 
+      // Bersihkan cache sesi ONNX di memori browser agar bobot terbaru langsung dipakai
+      clearOnnxSessionCache();
+
       setModelUploadFeedback({
         type: "success",
-        text: `Berhasil mengunggah ${uploadedCount} file model & plot evaluasi ke Cloud Registry!`,
+        text: `Berhasil mengunggah ${uploadedCount} file model, grafik Q1/Q2, & metrik ke Cloud Registry!`,
       });
 
       if (detectedIcao && selectedIcao !== detectedIcao && onAutoSelectIcao) {
@@ -681,7 +776,6 @@ export default function MlModulesWorkspace({
     setResult(null);
 
     try {
-      // Ambil 24 observasi terakhir agar jendela 3 jam (180 menit) tetap utuh meski disisipi banyak SPECI
       const fetchLimit = selectedModel === "ANALOG_FORECASTING" ? 600 : 24;
 
       const { data, error } = await supabase
@@ -734,6 +828,112 @@ export default function MlModulesWorkspace({
 
   const pfx = selectedIcao === "ALL" ? "<icao>" : selectedIcao.toLowerCase();
   const activeModEval = stationMetrics?.modules?.[selectedModel];
+  const hasAblation15 = Boolean(
+    activeModEval?.ablation15Regression ||
+    activeModEval?.ablation15Verification,
+  );
+
+  // Susun daftar tab galeri grafik Q1/Q2 yang tersedia di Cloud Storage
+  const moduleMainChartUrl =
+    selectedModel === "TS_CB_PREDICTION" ? tscbChartUrl : evalChartUrl;
+  const moduleMainChartTitle =
+    selectedModel === "TS_CB_PREDICTION"
+      ? "TS/CB Timeline, Confusion Matrix, Multi-ROC & PR Curve"
+      : "Dynamic Multi-Order Visibility (Time-Series, Scatter & Residual)";
+
+  const availableGalleryTabs: {
+    key: Q1GalleryKey;
+    label: string;
+    title: string;
+    url: string;
+  }[] = [
+    ...(moduleMainChartUrl
+      ? [
+          {
+            key: "MODULE_MAIN" as const,
+            label:
+              selectedModel === "TS_CB_PREDICTION"
+                ? "TS/CB ROC & PR"
+                : "Dynamic Visibilitas",
+            title: moduleMainChartTitle,
+            url: moduleMainChartUrl,
+          },
+        ]
+      : []),
+    ...(leaderboardChartUrl
+      ? [
+          {
+            key: "LEADERBOARD" as const,
+            label: "Leaderboard 15-Combo",
+            title:
+              "Comprehensive 15-Model Ensemble Ablation & Verification Heatmap",
+            url: leaderboardChartUrl,
+          },
+        ]
+      : []),
+    ...(taylorChartUrl
+      ? [
+          {
+            key: "TAYLOR" as const,
+            label: "Taylor Diagram",
+            title:
+              "Taylor Diagram (15 Kombinasi: Correlation R, Standard Deviation, cRMSE)",
+            url: taylorChartUrl,
+          },
+        ]
+      : []),
+    ...(roebberChartUrl
+      ? [
+          {
+            key: "ROEBBER" as const,
+            label: "Roebber Diagram",
+            title:
+              "Roebber Performance Diagram 2×2 (POD vs Success Ratio, CSI & Bias)",
+            url: roebberChartUrl,
+          },
+        ]
+      : []),
+    ...(ablationFiChartUrl
+      ? [
+          {
+            key: "ABLATION_FI" as const,
+            label: "Ablation 1M→4M & FI",
+            title:
+              "Ensemble Complexity Gain (1M → 4M) & Multi-Hazard Physical Attribution",
+            url: ablationFiChartUrl,
+          },
+        ]
+      : []),
+    ...(corrChartUrl
+      ? [
+          {
+            key: "CORR" as const,
+            label: "Correlation Matrix",
+            title: "Pearson Correlation Matrix Antar-Variabel Meteorologi",
+            url: corrChartUrl,
+          },
+        ]
+      : []),
+  ];
+
+  const currentGalleryItem =
+    availableGalleryTabs.find((t) => t.key === activeGalleryTab) ||
+    availableGalleryTabs[0] ||
+    null;
+
+  // Pengurutan otomatis Tabel Ablasi 15 Kombinasi
+  const sortedAblationReg = activeModEval?.ablation15Regression
+    ? Object.entries(activeModEval.ablation15Regression).sort(
+        ([, a], [, b]) => a.rmse - b.rmse || b.r2 - a.r2,
+      )
+    : [];
+
+  const sortedAblationVer = activeModEval?.ablation15Verification
+    ? Object.entries(activeModEval.ablation15Verification).sort(
+        ([, a], [, b]) =>
+          b.csi - a.csi || b.tss - a.tss || (b.roc_auc ?? 0) - (a.roc_auc ?? 0),
+      )
+    : [];
 
   return (
     <div className="space-y-6">
@@ -758,6 +958,8 @@ export default function MlModulesWorkspace({
           {ML_MODELS.map((model) => {
             const Icon = model.icon;
             const isSelected = selectedModel === model.key;
+            const modBest =
+              stationMetrics?.modules?.[model.key]?.bestCombination;
             return (
               <button
                 key={model.key}
@@ -786,7 +988,7 @@ export default function MlModulesWorkspace({
                           : "bg-emerald-100 text-emerald-800"
                       }`}
                     >
-                      4-Engine ONNX
+                      {modBest ? `Best: ${modBest}` : "4-Engine ONNX"}
                     </span>
                   </div>
                   <h4 className="font-extrabold text-xs md:text-sm leading-snug">
@@ -834,19 +1036,34 @@ export default function MlModulesWorkspace({
           </a>
         </div>
 
-        {/* 4 MULTI-SELECT TOGGLE CHIPS (15 KOMBINASI DINAMIS) */}
+        {/* 4 MULTI-SELECT TOGGLE CHIPS (15 KOMBINASI DINAMIS + TOMBOL JUARA) */}
         <div className="p-4 rounded-xl bg-slate-100/80 border border-slate-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700">
               <Cpu size={16} className="text-[#b84a39]" />
               <span>
-                Pilih Kombinasi Mesin (Klik untuk Single, 2-Model, 3-Model, atau
-                4-Model Ensemble):
+                Pilih Kombinasi Mesin (Single, 2-Model, 3-Model, atau 4-Model
+                Ensemble):
               </span>
             </div>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-slate-800 text-amber-200">
-              {getCombinationBadge()}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {activeModEval?.bestCombination && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCombinationString(activeModEval.bestCombination!)
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors cursor-pointer"
+                  title="Otomatis pilih kombinasi model dengan performa terbaik dari hasil Ablasi 15-Kombinasi"
+                >
+                  <Sparkles size={12} />
+                  Pakai Juara: {activeModEval.bestCombination}
+                </button>
+              )}
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-slate-800 text-amber-200">
+                {getCombinationBadge()}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -933,9 +1150,10 @@ export default function MlModulesWorkspace({
               <p className="text-[11px] text-slate-500">
                 Upload seluruh isi folder ekstrak ZIP Colab (32 file{" "}
                 <code className="font-mono">.onnx</code>,{" "}
-                <code className="font-mono">metrics_{pfx}.json</code>, &amp;
-                gambar <code className="font-mono">eval_*.png</code>) sekaligus
-                lewat Batch Upload.
+                <code className="font-mono">metrics_{pfx}.json</code>, 7 gambar{" "}
+                <code className="font-mono">eval_*.png</code>, &amp;{" "}
+                <code className="font-mono">table_verification_*.csv</code>)
+                sekaligus lewat Batch Upload.
               </p>
             </div>
 
@@ -943,7 +1161,7 @@ export default function MlModulesWorkspace({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".onnx,.json,.png"
+                accept=".onnx,.json,.png,.csv"
                 multiple
                 onChange={handleBatchUploadAssets}
                 className="hidden"
@@ -956,7 +1174,7 @@ export default function MlModulesWorkspace({
                 <UploadCloud size={15} className="text-[#b84a39]" />
                 {isUploadingModel
                   ? "Mengunggah..."
-                  : "Batch Upload (.onnx / .json / .png)"}
+                  : "Batch Upload (.onnx / .json / .png / .csv)"}
               </button>
 
               <button
@@ -1131,115 +1349,332 @@ export default function MlModulesWorkspace({
           </div>
         )}
 
-        {/* PANEL VALIDASI ILMIAH (4 ENGINE METRICS, CORRELATION MATRIX & GRAFIK) */}
+        {/* PANEL VALIDASI ILMIAH Q1/Q2 (ABLASI 15 KOMBINASI & 7 GRAFIK PUBLIKASI) */}
         {stationMetrics && activeModEval && (
           <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2 text-xs md:text-sm font-extrabold text-slate-800">
                 <Table2 size={17} className="text-[#b84a39]" />
                 <span>
-                  Evaluasi 4-Engine &amp; Verifikasi Meteorologi —{" "}
+                  Validasi Ilmiah &amp; Ablasi 15-Kombinasi —{" "}
                   {stationMetrics.icao} (70% Train:{" "}
                   {stationMetrics.trainSamples} | 30% Test:{" "}
-                  {stationMetrics.testSamples} sampel)
+                  {stationMetrics.testSamples})
                 </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {hasAblation15 && (
+                  <div className="inline-flex p-0.5 rounded-lg bg-slate-200/80 border border-slate-300">
+                    <button
+                      type="button"
+                      onClick={() => setTableViewMode("SUMMARY")}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                        tableViewMode === "SUMMARY"
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Ringkasan (5 Model)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTableViewMode("ABLATION_15")}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                        tableViewMode === "ABLATION_15"
+                          ? "bg-[#b84a39] text-white shadow-sm"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Ablasi Lengkap (15 Kombinasi)
+                    </button>
+                  </div>
+                )}
+
+                {leaderboardCsvUrl && (
+                  <a
+                    href={leaderboardCsvUrl}
+                    download={`table_verification_15combos_${pfx}.csv`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-colors"
+                  >
+                    <Download size={13} />
+                    CSV Jurnal
+                  </a>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {activeModEval.regression && (
-                <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                  <div className="text-xs font-extrabold text-slate-800">
-                    Tabel Evaluasi Regresi (Test Set 30%)
+            {/* MODE A: RINGKASAN 5 MODEL */}
+            {tableViewMode === "SUMMARY" && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {activeModEval.regression && (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                    <div className="text-xs font-extrabold text-slate-800">
+                      Tabel Evaluasi Regresi (Test Set 30%)
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-bold">
+                            <th className="py-2 pr-2">Model</th>
+                            <th className="py-2 px-2 text-right">R²</th>
+                            <th className="py-2 px-2 text-right">MAE</th>
+                            <th className="py-2 pl-2 text-right">RMSE</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono">
+                          {Object.entries(activeModEval.regression).map(
+                            ([mName, vals]) => (
+                              <tr key={mName} className="text-slate-800">
+                                <td className="py-2 pr-2 font-sans font-bold">
+                                  {mName}
+                                </td>
+                                <td className="py-2 px-2 text-right font-bold text-emerald-700">
+                                  {vals.r2.toFixed(3)}
+                                </td>
+                                <td className="py-2 px-2 text-right">
+                                  {vals.mae.toFixed(1)}
+                                </td>
+                                <td className="py-2 pl-2 text-right">
+                                  {vals.rmse.toFixed(1)}
+                                </td>
+                              </tr>
+                            ),
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                          <th className="py-2 pr-2">Model</th>
-                          <th className="py-2 px-2 text-right">R²</th>
-                          <th className="py-2 px-2 text-right">MAE</th>
-                          <th className="py-2 pl-2 text-right">RMSE</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono">
-                        {Object.entries(activeModEval.regression).map(
-                          ([mName, vals]) => (
-                            <tr key={mName} className="text-slate-800">
-                              <td className="py-2 pr-2 font-sans font-bold">
-                                {mName}
+                )}
+
+                {activeModEval.verification && (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                    <div className="text-xs font-extrabold text-slate-800">
+                      Tabel Verifikasi WMO (
+                      {activeModEval.verification.eventLabel})
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-bold">
+                            <th className="py-2 pr-2">Model</th>
+                            <th className="py-2 px-2 text-right">POD</th>
+                            <th className="py-2 px-2 text-right">FAR</th>
+                            <th className="py-2 px-2 text-right">CSI</th>
+                            <th className="py-2 pl-2 text-right">TSS</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono">
+                          {[
+                            "XGBoost",
+                            "Random Forest",
+                            "PyTorch LSTM",
+                            "1D-CNN",
+                            "Grand Ensemble",
+                          ].map((mName) => {
+                            const row = activeModEval.verification![mName];
+                            if (!row || typeof row === "string") return null;
+                            return (
+                              <tr key={mName} className="text-slate-800">
+                                <td className="py-2 pr-2 font-sans font-bold">
+                                  {mName}
+                                </td>
+                                <td className="py-2 px-2 text-right">
+                                  {row.pod.toFixed(1)}%
+                                </td>
+                                <td className="py-2 px-2 text-right">
+                                  {row.far.toFixed(1)}%
+                                </td>
+                                <td className="py-2 px-2 text-right font-bold text-blue-700">
+                                  {row.csi.toFixed(1)}%
+                                </td>
+                                <td className="py-2 pl-2 text-right font-bold text-emerald-700">
+                                  {row.tss.toFixed(1)}%
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* MODE B: TABEL ABLASI LENGKAP 15 KOMBINASI (KLIK BARIS UNTUK APPLY ENSEMBLE) */}
+            {tableViewMode === "ABLATION_15" && (
+              <div className="space-y-4">
+                {sortedAblationReg.length > 0 && (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-800">
+                        Ablasi Regresi 15 Kombinasi (Terurut RMSE Terkecil)
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        *Klik salah satu baris untuk langsung memakai kombinasi
+                        tersebut di atas.
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-bold">
+                            <th className="py-2 pr-2">#</th>
+                            <th className="py-2 px-2">Kombinasi</th>
+                            <th className="py-2 px-2 text-center">Orde</th>
+                            <th className="py-2 px-2 text-right">R²</th>
+                            <th className="py-2 px-2 text-right">Corr (r)</th>
+                            <th className="py-2 px-2 text-right">MAE</th>
+                            <th className="py-2 px-2 text-right">RMSE</th>
+                            <th className="py-2 pl-2 text-right">MBE</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono">
+                          {sortedAblationReg.map(([comboKey, vals], idx) => (
+                            <tr
+                              key={comboKey}
+                              onClick={() => applyCombinationString(comboKey)}
+                              className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
+                                idx === 0
+                                  ? "bg-emerald-50/70 font-bold text-emerald-950"
+                                  : "text-slate-800"
+                              }`}
+                            >
+                              <td className="py-1.5 pr-2">{idx + 1}</td>
+                              <td className="py-1.5 px-2 font-sans font-bold">
+                                {comboKey}
+                                {idx === 0 && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
+                                    BEST
+                                  </span>
+                                )}
                               </td>
-                              <td className="py-2 px-2 text-right font-bold text-emerald-700">
+                              <td className="py-1.5 px-2 text-center">
+                                {vals.nModels ?? comboKey.split("+").length}M
+                              </td>
+                              <td className="py-1.5 px-2 text-right text-emerald-700 font-bold">
                                 {vals.r2.toFixed(3)}
                               </td>
-                              <td className="py-2 px-2 text-right">
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.corr !== undefined
+                                  ? vals.corr.toFixed(3)
+                                  : "-"}
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
                                 {vals.mae.toFixed(1)}
                               </td>
-                              <td className="py-2 pl-2 text-right">
+                              <td className="py-1.5 px-2 text-right font-bold">
                                 {vals.rmse.toFixed(1)}
                               </td>
-                            </tr>
-                          ),
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {activeModEval.verification && (
-                <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
-                  <div className="text-xs font-extrabold text-slate-800">
-                    Tabel Verifikasi ({activeModEval.verification.eventLabel})
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                          <th className="py-2 pr-2">Model</th>
-                          <th className="py-2 px-2 text-right">POD</th>
-                          <th className="py-2 px-2 text-right">FAR</th>
-                          <th className="py-2 px-2 text-right">CSI</th>
-                          <th className="py-2 pl-2 text-right">TSS</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono">
-                        {[
-                          "XGBoost",
-                          "Random Forest",
-                          "PyTorch LSTM",
-                          "1D-CNN",
-                          "Grand Ensemble",
-                        ].map((mName) => {
-                          const row = activeModEval.verification![mName];
-                          if (!row || typeof row === "string") return null;
-                          return (
-                            <tr key={mName} className="text-slate-800">
-                              <td className="py-2 pr-2 font-sans font-bold">
-                                {mName}
-                              </td>
-                              <td className="py-2 px-2 text-right">
-                                {row.pod.toFixed(1)}%
-                              </td>
-                              <td className="py-2 px-2 text-right">
-                                {row.far.toFixed(1)}%
-                              </td>
-                              <td className="py-2 px-2 text-right font-bold text-blue-700">
-                                {row.csi.toFixed(1)}%
-                              </td>
-                              <td className="py-2 pl-2 text-right font-bold text-emerald-700">
-                                {row.tss.toFixed(1)}%
+                              <td className="py-1.5 pl-2 text-right">
+                                {vals.mbe !== undefined
+                                  ? vals.mbe.toFixed(1)
+                                  : "-"}
                               </td>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
 
+                {sortedAblationVer.length > 0 && (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-slate-800">
+                        Ablasi Verifikasi WMO 15 Kombinasi —{" "}
+                        {activeModEval.verification?.eventLabel || "Event"}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        *Klik salah satu baris untuk langsung memakai kombinasi
+                        tersebut.
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-slate-500 font-bold">
+                            <th className="py-2 pr-2">#</th>
+                            <th className="py-2 px-2">Kombinasi</th>
+                            <th className="py-2 px-2 text-center">Orde</th>
+                            <th className="py-2 px-2 text-right">POD%</th>
+                            <th className="py-2 px-2 text-right">FAR%</th>
+                            <th className="py-2 px-2 text-right">POFD%</th>
+                            <th className="py-2 px-2 text-right">CSI%</th>
+                            <th className="py-2 px-2 text-right">TSS%</th>
+                            <th className="py-2 px-2 text-right">HSS%</th>
+                            <th className="py-2 px-2 text-right">Bias</th>
+                            <th className="py-2 pl-2 text-right">AUC</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-mono">
+                          {sortedAblationVer.map(([comboKey, vals], idx) => (
+                            <tr
+                              key={comboKey}
+                              onClick={() => applyCombinationString(comboKey)}
+                              className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
+                                idx === 0
+                                  ? "bg-emerald-50/70 font-bold text-emerald-950"
+                                  : "text-slate-800"
+                              }`}
+                            >
+                              <td className="py-1.5 pr-2">{idx + 1}</td>
+                              <td className="py-1.5 px-2 font-sans font-bold">
+                                {comboKey}
+                                {idx === 0 && (
+                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
+                                    BEST
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-2 text-center">
+                                {vals.nModels ?? comboKey.split("+").length}M
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.pod.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.far.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.pofd !== undefined
+                                  ? vals.pofd.toFixed(1)
+                                  : "-"}
+                              </td>
+                              <td className="py-1.5 px-2 text-right font-bold text-blue-700">
+                                {vals.csi.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 px-2 text-right font-bold text-emerald-700">
+                                {vals.tss.toFixed(1)}
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.hss !== undefined
+                                  ? vals.hss.toFixed(1)
+                                  : "-"}
+                              </td>
+                              <td className="py-1.5 px-2 text-right">
+                                {vals.bias !== undefined
+                                  ? vals.bias.toFixed(2)
+                                  : "-"}
+                              </td>
+                              <td className="py-1.5 pl-2 text-right">
+                                {vals.roc_auc !== undefined
+                                  ? vals.roc_auc.toFixed(3)
+                                  : "-"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* FEATURE IMPORTANCE */}
             {activeModEval.featureImportance && (
               <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
@@ -1277,66 +1712,58 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* GRAFIK VALIDASI VISIBILITAS 3-PANEL */}
-            {evalChartUrl && selectedModel === "VISIBILITY_NOWCAST" && (
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
-                  <ImageIcon size={16} className="text-[#b84a39]" />
-                  <span>
-                    Grafik Validasi Empiris 4-Engine Test Set 30% — (a)
-                    Time-Series, (b) Scatter 1:1, (c) Probability Density (
-                    {stationMetrics.icao})
-                  </span>
+            {/* GALERI INTERAKTIF 7 GRAFIK PUBLIKASI JURNAL Q1/Q2 (300 DPI) */}
+            {currentGalleryItem && (
+              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
+                    <ImageIcon size={16} className="text-[#b84a39]" />
+                    <span>
+                      Galeri Visualisasi Jurnal Q1/Q2 — {stationMetrics.icao}
+                    </span>
+                  </div>
+                  <a
+                    href={currentGalleryItem.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#b84a39] hover:underline"
+                  >
+                    <ExternalLink size={12} />
+                    Buka Resolusi Penuh (300 DPI)
+                  </a>
                 </div>
-                <div className="rounded-xl overflow-hidden border border-slate-200 bg-white">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={evalChartUrl}
-                    alt={`Grafik Evaluasi 4-Engine ${stationMetrics.icao}`}
-                    className="w-full max-w-3xl mx-auto h-auto"
-                  />
-                </div>
-              </div>
-            )}
 
-            {/* GRAFIK VALIDASI DETEKSI TS/CB (TIMELINE SPIKE, CONFUSION MATRIX, ROC-AUC) */}
-            {tscbChartUrl && selectedModel === "TS_CB_PREDICTION" && (
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
-                  <ImageIcon size={16} className="text-[#b84a39]" />
-                  <span>
-                    Grafik Validasi Deteksi TS/CB Test Set 30% — (a) Event
-                    Timeline, (b) Confusion Matrix, (c) ROC-AUC (
-                    {stationMetrics.icao})
-                  </span>
+                {/* Tab Switcher Grafik Q1/Q2 */}
+                <div className="flex flex-wrap gap-1.5">
+                  {availableGalleryTabs.map((tab) => {
+                    const isActive = tab.key === currentGalleryItem.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setActiveGalleryTab(tab.key)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                          isActive
+                            ? "bg-slate-800 text-amber-200 border-slate-900 shadow-sm"
+                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="rounded-xl overflow-hidden border border-slate-200 bg-white">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={tscbChartUrl}
-                    alt={`Grafik Evaluasi TS/CB ${stationMetrics.icao}`}
-                    className="w-full max-w-3xl mx-auto h-auto"
-                  />
-                </div>
-              </div>
-            )}
 
-            {/* PEARSON CORRELATION MATRIX HEATMAP */}
-            {corrChartUrl && (
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
-                  <ImageIcon size={16} className="text-[#b84a39]" />
-                  <span>
-                    Pearson Correlation Matrix Antar-Variabel Meteorologi (
-                    {stationMetrics.icao})
-                  </span>
+                <div className="text-[11px] font-semibold text-slate-600">
+                  {currentGalleryItem.title}
                 </div>
-                <div className="rounded-xl overflow-hidden border border-slate-200 bg-white">
+
+                <div className="rounded-xl overflow-hidden border border-slate-200 bg-white p-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={corrChartUrl}
-                    alt={`Correlation Matrix ${stationMetrics.icao}`}
-                    className="w-full max-w-2xl mx-auto h-auto"
+                    src={currentGalleryItem.url}
+                    alt={`${currentGalleryItem.title} ${stationMetrics.icao}`}
+                    className="w-full max-w-4xl mx-auto h-auto"
                   />
                 </div>
               </div>

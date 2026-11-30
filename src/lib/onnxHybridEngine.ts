@@ -9,18 +9,21 @@ export interface HybridMetarRecord {
   wind_dir: number | null;
   is_vrb: boolean | null;
   wind_speed: number | null;
-  wind_gust: number | null;
+  wind_gust?: number | null;
   visibility_m: number | null;
   temp_c: number | null;
   dewpoint_c: number | null;
   dewpoint_spread: number | null;
   qnh_hpa: number | null;
-  weather_phenomena?: string[] | null;
+  weather_phenomena?: string[] | string | null;
   has_ts: boolean | null;
   has_cb: boolean | null;
   lowest_ceiling_ft?: number | null;
   flight_category?: string | null;
 }
+
+// Alias kompatibilitas jika masih ada komponen lama yang mengimpor MetarDbRecord
+export type MetarDbRecord = HybridMetarRecord;
 
 export interface ChartSeriesPoint {
   timeLabel: string;
@@ -80,6 +83,14 @@ const ENGINE_LABELS: Record<EngineKey, string> = {
   CNN: "1D-CNN (Conv)",
 };
 
+const SHORT_TO_ENGINE: Record<string, EngineKey> = {
+  XGB: "XGBOOST",
+  XGBOOST: "XGBOOST",
+  RF: "RF",
+  LSTM: "LSTM",
+  CNN: "CNN",
+};
+
 const CAT_TO_IDX: Record<string, number> = {
   VFR: 0,
   MVFR: 1,
@@ -87,6 +98,57 @@ const CAT_TO_IDX: Record<string, number> = {
   LIFR: 3,
 };
 const IDX_TO_CAT = ["VFR", "MVFR", "IFR", "LIFR"] as const;
+
+// In-memory LRU Session Cache agar pergantian kombinasi 1M/2M/3M/4M berjalan instan
+const SESSION_CACHE = new Map<string, ort.InferenceSession>();
+const MAX_CACHED_SESSIONS = 16;
+
+export function clearOnnxSessionCache(): void {
+  SESSION_CACHE.clear();
+}
+
+/**
+ * Mengonversi label kombinasi dari Colab (misal "XGB+LSTM") menjadi array EngineKey[] terurut.
+ */
+export function parseCombinationString(comboStr?: string | null): EngineKey[] {
+  if (!comboStr) return ["XGBOOST", "RF", "LSTM", "CNN"];
+  const parsed = comboStr
+    .split("+")
+    .map((s) => SHORT_TO_ENGINE[s.trim().toUpperCase()])
+    .filter((e): e is EngineKey => Boolean(e));
+
+  if (parsed.length === 0) return ["XGBOOST", "RF", "LSTM", "CNN"];
+  const canonicalOrder: EngineKey[] = ["XGBOOST", "RF", "LSTM", "CNN"];
+  return canonicalOrder.filter((k) => parsed.includes(k));
+}
+
+/**
+ * Membaca metrics_<icao>.json untuk mengambil kombinasi model terbaik hasil studi ablasi 15-kombinasi.
+ */
+export async function resolveBestEnginesForModule(
+  icao: string,
+  moduleKey: string,
+  metricsUrl?: string,
+): Promise<{ engines: EngineKey[]; comboLabel: string }> {
+  const url = metricsUrl || `/models/metrics_${icao.toLowerCase()}.json`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const bestStr: string | undefined =
+      data?.modules?.[moduleKey]?.bestCombination;
+    const engines = parseCombinationString(bestStr);
+    return {
+      engines,
+      comboLabel: bestStr || engines.join("+"),
+    };
+  } catch {
+    return {
+      engines: ["XGBOOST", "RF", "LSTM", "CNN"],
+      comboLabel: "XGB+RF+LSTM+CNN",
+    };
+  }
+}
 
 function calcAngularDiff(deg1: number, deg2: number): number {
   const diff = Math.abs(deg1 - deg2) % 360;
@@ -102,6 +164,30 @@ function isSpeciReport(rawMetar: string): boolean {
   return (rawMetar || "").trim().toUpperCase().startsWith("SPECI");
 }
 
+function safeNum(val: unknown, fallback: number): number {
+  if (val == null || val === "") return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function resolveSpread(
+  rawSpread: number | null | undefined,
+  tempC: number,
+  dewC: number,
+): number {
+  if (rawSpread != null && Number.isFinite(Number(rawSpread))) {
+    return Number(rawSpread);
+  }
+  return Number((tempC - dewC).toFixed(1));
+}
+
+function sanitizeFloat32(arr: Float32Array): Float32Array {
+  for (let i = 0; i < arr.length; i++) {
+    if (!Number.isFinite(arr[i])) arr[i] = 0;
+  }
+  return arr;
+}
+
 // Rumus Magnus-Tetens WMO untuk menghitung Relative Humidity (%) dari T dan Td (°C)
 function calcRelativeHumidity(tempC: number, dewC: number): number {
   const es = Math.exp((17.625 * tempC) / (243.04 + tempC));
@@ -110,21 +196,22 @@ function calcRelativeHumidity(tempC: number, dewC: number): number {
   return Math.min(100.0, Math.max(5.0, rh));
 }
 
-// Pencarian observasi berdasarkan selisih menit aktual (tahan sisipan SPECI di antara jam rutin)
+// Pencarian observasi berdasarkan selisih menit aktual (tahan sisipan banyak SPECI beruntun)
 function findRecordNearMinutesAgo(
   recordsAsc: HybridMetarRecord[],
   endIdx: number,
   minutesAgo: number,
 ): HybridMetarRecord {
   const anchorMs = new Date(recordsAsc[endIdx].obs_time).getTime();
+  if (Number.isNaN(anchorMs)) {
+    return recordsAsc[Math.max(0, endIdx - Math.round(minutesAgo / 30))];
+  }
   const targetMs = anchorMs - minutesAgo * 60_000;
 
-  let bestIdx = Math.max(0, endIdx - Math.max(1, Math.round(minutesAgo / 30)));
+  let bestIdx = endIdx;
   let bestDiff = Infinity;
 
-  // Telusuri mundur hingga maksimal 16 observasi ke belakang
-  const minScan = Math.max(0, endIdx - 16);
-  for (let i = endIdx; i >= minScan; i--) {
+  for (let i = endIdx; i >= 0; i--) {
     const tMs = new Date(recordsAsc[i].obs_time).getTime();
     if (Number.isNaN(tMs)) continue;
     const diff = Math.abs(tMs - targetMs);
@@ -151,9 +238,10 @@ function buildTimeAlignedSequence6(
   );
 }
 
-// 17 fitur dasar (urutan persis sama dengan BASE_FEATURES di Google Colab)
+// 17 fitur dasar (urutan 100% identik dengan BASE_FEATURES di Google Colab)
 function extractBase17Features(r: HybridMetarRecord): number[] {
-  const obsDate = new Date(r.obs_time);
+  const parsedDate = new Date(r.obs_time);
+  const obsDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
   const hourFloat = obsDate.getUTCHours() + obsDate.getUTCMinutes() / 60.0;
   const doyFloat = getDayOfYear(obsDate);
 
@@ -162,27 +250,25 @@ function extractBase17Features(r: HybridMetarRecord): number[] {
   const doySin = Math.sin((2 * Math.PI * doyFloat) / 365.25);
   const doyCos = Math.cos((2 * Math.PI * doyFloat) / 365.25);
 
+  const windSpeed = safeNum(r.wind_speed, 0);
+  const windGust = safeNum(r.wind_gust, windSpeed);
+
   let windU = 0;
   let windV = 0;
-  if (!r.is_vrb && r.wind_dir !== null && r.wind_speed !== null) {
-    const rad = (r.wind_dir * Math.PI) / 180.0;
-    windU = -r.wind_speed * Math.sin(rad);
-    windV = -r.wind_speed * Math.cos(rad);
+  if (!r.is_vrb && r.wind_dir != null && r.wind_speed != null) {
+    const rad = (safeNum(r.wind_dir, 0) * Math.PI) / 180.0;
+    windU = -windSpeed * Math.sin(rad);
+    windV = -windSpeed * Math.cos(rad);
   }
 
-  const windSpeed = r.wind_speed ?? 0;
-  const windGust = r.wind_gust ?? windSpeed;
-  const visM = r.visibility_m ?? 9999;
-  const ceilFt = r.lowest_ceiling_ft ?? 10000;
-  const tempC = Number(r.temp_c ?? 28);
-  const dewC = Number(r.dewpoint_c ?? 24);
-  const spread =
-    r.dewpoint_spread !== null
-      ? Number(r.dewpoint_spread)
-      : Number((tempC - dewC).toFixed(1));
+  const visM = safeNum(r.visibility_m, 9999);
+  const ceilFt = safeNum(r.lowest_ceiling_ft, 10000);
+  const tempC = safeNum(r.temp_c, 28);
+  const dewC = safeNum(r.dewpoint_c, 24);
+  const spread = resolveSpread(r.dewpoint_spread, tempC, dewC);
   const relHum = calcRelativeHumidity(tempC, dewC);
   const fsiIndex = 4.0 * spread + windSpeed;
-  const qnhHpa = Number(r.qnh_hpa ?? 1010);
+  const qnhHpa = safeNum(r.qnh_hpa, 1010);
   const hasTsCb = r.has_ts || r.has_cb ? 1.0 : 0.0;
 
   return [
@@ -206,7 +292,7 @@ function extractBase17Features(r: HybridMetarRecord): number[] {
   ];
 }
 
-// Susun Tensor [1, 27] berbasis stempel waktu aktual (tahan sisipan SPECI)
+// Susun Tensor Tabular [1, 27] (urutan 100% identik dengan TABULAR_FEATURES di Google Colab)
 function buildTabular27TensorAt(
   recordsAsc: HybridMetarRecord[],
   endIdx: number,
@@ -223,38 +309,38 @@ function buildTabular27TensorAt(
   const currVis = base17[8];
   const currSpd = base17[6];
 
-  const p1Temp = Number(prev1h.temp_c ?? currTemp);
-  const p3Temp = Number(prev3h.temp_c ?? currTemp);
-  const p1Dew = Number(prev1h.dewpoint_c ?? base17[11]);
-  const p1Spread =
-    prev1h.dewpoint_spread !== null
-      ? Number(prev1h.dewpoint_spread)
-      : p1Temp - p1Dew;
+  const p1Temp = safeNum(prev1h.temp_c, currTemp);
+  const p3Temp = safeNum(prev3h.temp_c, currTemp);
+  const p1Dew = safeNum(prev1h.dewpoint_c, base17[11]);
+  const p1Spread = resolveSpread(prev1h.dewpoint_spread, p1Temp, p1Dew);
   const p1Rh = calcRelativeHumidity(p1Temp, p1Dew);
-  const p1Qnh = Number(prev1h.qnh_hpa ?? currQnh);
-  const p3Qnh = Number(prev3h.qnh_hpa ?? currQnh);
-  const p1Vis = prev1h.visibility_m ?? currVis;
-  const p1Spd = prev1h.wind_speed ?? currSpd;
+  const p1Qnh = safeNum(prev1h.qnh_hpa, currQnh);
+  const p3Qnh = safeNum(prev3h.qnh_hpa, currQnh);
+  const p1Vis = safeNum(prev1h.visibility_m, currVis);
+  const p1Spd = safeNum(prev1h.wind_speed, currSpd);
 
+  const currDir = safeNum(curr.wind_dir, 0);
   const dirShift1h = calcAngularDiff(
-    curr.wind_dir ?? 0,
-    prev1h.wind_dir ?? curr.wind_dir ?? 0,
+    currDir,
+    safeNum(prev1h.wind_dir, currDir),
   );
   const catIdx = CAT_TO_IDX[(curr.flight_category || "VFR").toUpperCase()] ?? 0;
 
-  const full27 = Float32Array.from([
-    ...base17,
-    currTemp - p1Temp,
-    currTemp - p3Temp,
-    currSpread - p1Spread,
-    currRh - p1Rh,
-    currQnh - p1Qnh,
-    currQnh - p3Qnh,
-    currVis - p1Vis,
-    currSpd - p1Spd,
-    dirShift1h,
-    catIdx,
-  ]);
+  const full27 = sanitizeFloat32(
+    Float32Array.from([
+      ...base17,
+      currTemp - p1Temp,
+      currTemp - p3Temp,
+      currSpread - p1Spread,
+      currRh - p1Rh,
+      currQnh - p1Qnh,
+      currQnh - p3Qnh,
+      currVis - p1Vis,
+      currSpd - p1Spd,
+      dirShift1h,
+      catIdx,
+    ]),
+  );
 
   return new ort.Tensor("float32", full27, [1, 27]);
 }
@@ -270,13 +356,16 @@ function buildSequence6x17TensorAt(
     const row17 = extractBase17Features(aligned6[t]);
     flat.set(row17, t * 17);
   }
-  return new ort.Tensor("float32", flat, [1, 6, 17]);
+  return new ort.Tensor("float32", sanitizeFloat32(flat), [1, 6, 17]);
 }
 
 async function fetchSession(
   url: string,
   label: string,
 ): Promise<ort.InferenceSession> {
+  const cached = SESSION_CACHE.get(url);
+  if (cached) return cached;
+
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(
@@ -284,9 +373,16 @@ async function fetchSession(
     );
   }
   const buf = await res.arrayBuffer();
-  return await ort.InferenceSession.create(buf, {
+  const session = await ort.InferenceSession.create(buf, {
     executionProviders: ["wasm"],
   });
+
+  if (SESSION_CACHE.size >= MAX_CACHED_SESSIONS) {
+    const oldestKey = SESSION_CACHE.keys().next().value;
+    if (oldestKey) SESSION_CACHE.delete(oldestKey);
+  }
+  SESSION_CACHE.set(url, session);
+  return session;
 }
 
 function cosineSim(a: Float32Array, b: Float32Array): number {
@@ -341,19 +437,16 @@ export async function runMultiEngineInference(params: {
   const seqTensor = buildSequence6x17TensorAt(recordsAsc, endIdx);
 
   const isSpeciNow = isSpeciReport(curr.raw_metar);
-  const currTemp = Number(curr.temp_c ?? 28);
-  const currDew = Number(curr.dewpoint_c ?? 24);
-  const currSpread =
-    curr.dewpoint_spread !== null
-      ? Number(curr.dewpoint_spread)
-      : Number((currTemp - currDew).toFixed(1));
+  const currTemp = safeNum(curr.temp_c, 28);
+  const currDew = safeNum(curr.dewpoint_c, 24);
+  const currSpread = resolveSpread(curr.dewpoint_spread, currTemp, currDew);
   const currRh = Number(calcRelativeHumidity(currTemp, currDew).toFixed(0));
-  const currQnh = Number(curr.qnh_hpa ?? 1010);
+  const currQnh = safeNum(curr.qnh_hpa, 1010);
   const qnhDiff1h = Number(
-    (currQnh - Number(prev1h.qnh_hpa ?? currQnh)).toFixed(1),
+    (currQnh - safeNum(prev1h.qnh_hpa, currQnh)).toFixed(1),
   );
-  const currVis = curr.visibility_m ?? 9999;
-  const currSpd = curr.wind_speed ?? 0;
+  const currVis = safeNum(curr.visibility_m, 9999);
+  const currSpd = safeNum(curr.wind_speed, 0);
   const fsiVal = Number((4.0 * currSpread + currSpd).toFixed(1));
 
   const baseIndicators = [
@@ -482,7 +575,7 @@ export async function runMultiEngineInference(params: {
         yMin: 0,
         yMax: 10000,
         points: buildSeriesPoints(
-          (r) => r.visibility_m ?? 9999,
+          (r) => safeNum(r.visibility_m, 9999),
           vals,
           activeEngines.length > 1 ? finalVis : null,
         ),
@@ -574,7 +667,7 @@ export async function runMultiEngineInference(params: {
         yMax: isTs ? 100 : 40,
         points: buildSeriesPoints(
           (r) =>
-            isTs ? (r.has_ts || r.has_cb ? 100 : 0) : (r.wind_speed ?? 0),
+            isTs ? (r.has_ts || r.has_cb ? 100 : 0) : safeNum(r.wind_speed, 0),
           chartProjMap,
           activeEngines.length > 1
             ? isTs
@@ -739,9 +832,9 @@ export async function runMultiEngineInference(params: {
   // 6. ANALOG FORECASTING (TOP-5 POLA HISTORIS — TIME-ALIGNED BATCH TENSOR)
   // =======================================================================
   if (moduleKey === "ANALOG_FORECASTING") {
-    if (recordsAsc.length < 30) {
+    if (recordsAsc.length < 32) {
       throw new Error(
-        `Arsip ${icao} baru ${recordsAsc.length} baris. Minimal butuh 30 observasi untuk pencarian analog historis.`,
+        `Arsip ${icao} baru ${recordsAsc.length} baris. Minimal butuh 32 observasi untuk pencarian analog historis.`,
       );
     }
 
@@ -839,7 +932,7 @@ export async function runMultiEngineInference(params: {
         Math.max(0, Number(((avgSim + 1) * 50).toFixed(1))),
       );
 
-      // Evaluasi kejadian 3 jam ke depan (180 menit aktual) agar tetap akurat meski ada SPECI
+      // Evaluasi kejadian 3 jam ke depan (180 menit aktual) agar akurat meski disisipi SPECI
       const baseMs = new Date(recordsAsc[i].obs_time).getTime();
       const futureSlice = recordsAsc.slice(i + 1).filter((r) => {
         const dtMin = (new Date(r.obs_time).getTime() - baseMs) / 60_000;
@@ -849,7 +942,7 @@ export async function runMultiEngineInference(params: {
       const hadTsCb = futureSlice.some((r) => r.has_ts || r.has_cb);
       const minVis =
         futureSlice.length > 0
-          ? Math.min(...futureSlice.map((r) => r.visibility_m ?? 9999))
+          ? Math.min(...futureSlice.map((r) => safeNum(r.visibility_m, 9999)))
           : 9999;
       const worstCat =
         futureSlice.find(
@@ -939,8 +1032,8 @@ export async function runMultiEngineInference(params: {
       }
     }
 
-    const tempJump = Math.abs(currTemp - Number(prevObs.temp_c ?? currTemp));
-    const qnhJump = Math.abs(currQnh - Number(prevObs.qnh_hpa ?? currQnh));
+    const tempJump = Math.abs(currTemp - safeNum(prevObs.temp_c, currTemp));
+    const qnhJump = Math.abs(currQnh - safeNum(prevObs.qnh_hpa, currQnh));
     const physicalError =
       currDew > currTemp ||
       currQnh < 960 ||
@@ -991,7 +1084,7 @@ export async function runMultiEngineInference(params: {
   const fcat = (curr.flight_category || "VFR").toUpperCase();
   const wxStr = Array.isArray(curr.weather_phenomena)
     ? curr.weather_phenomena.join(" ")
-    : "";
+    : String(curr.weather_phenomena ?? "");
   const isAdverseNow =
     fcat !== "VFR" ||
     Boolean(curr.has_ts || curr.has_cb) ||
