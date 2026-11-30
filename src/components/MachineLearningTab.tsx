@@ -11,7 +11,7 @@ import {
   FileSpreadsheet,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-// SESUAIKAN PATH INI dengan letak file stations.ts di project lu:
+// Sesuaikan path ini dengan lokasi file stations.ts pada proyek Anda:
 import * as stationsModule from "@/utils/stations";
 import MlModulesWorkspace from "@/components/MlModulesWorkspace";
 
@@ -116,7 +116,11 @@ function parseMetarLine(
   year: number,
   month: number,
 ): ParsedMetarRow | null {
-  const clean = line.trim().replace(/=$/, "").replace(/\s+/g, " ");
+  const clean = line
+    .trim()
+    .toUpperCase()
+    .replace(/=$/, "")
+    .replace(/\s+/g, " ");
   if (!clean) return null;
 
   const tokens = clean.split(" ");
@@ -143,7 +147,14 @@ function parseMetarLine(
   if (isNaN(obsDate.getTime())) return null;
   idx++;
 
-  if (tokens[idx] === "AUTO" || tokens[idx] === "NIL") idx++;
+  while (
+    tokens[idx] === "AUTO" ||
+    tokens[idx] === "COR" ||
+    tokens[idx] === "NIL"
+  ) {
+    if (tokens[idx] === "NIL") return null;
+    idx++;
+  }
 
   let windDir: number | null = null;
   let isVrb = false;
@@ -171,14 +182,24 @@ function parseMetarLine(
 
   let visibilityM: number | null = null;
   let isCavok = false;
+  const visRegex = /^(\d{4})(?:[NSEW]{1,2}|NDV)?$/;
 
   if (tokens[idx] === "CAVOK") {
     isCavok = true;
     visibilityM = 9999;
     idx++;
-  } else if (tokens[idx]?.match(/^\d{4}$/)) {
-    visibilityM = parseInt(tokens[idx], 10);
-    idx++;
+  } else {
+    const vMatch1 = tokens[idx]?.match(visRegex);
+    if (vMatch1) {
+      visibilityM = parseInt(vMatch1[1], 10);
+      idx++;
+      // Jika diikuti visibilitas minimum arah lain (misal "4000NW 0800SE"), ambil nilai terendah
+      const vMatch2 = tokens[idx]?.match(/^(\d{4})[NSEW]{1,2}$/);
+      if (vMatch2) {
+        visibilityM = Math.min(visibilityM, parseInt(vMatch2[1], 10));
+        idx++;
+      }
+    }
   }
 
   const weatherPhenomena: string[] = [];
@@ -189,8 +210,9 @@ function parseMetarLine(
   let dewpointC: number | null = null;
   let qnhHpa: number | null = null;
 
+  // Mendukung fenomena komposit (+TSRA, SHRA, FG, BR) maupun petir/shower mandiri (TS, VCTS, VCSH)
   const wxRegex =
-    /^(\+|-|VC)?(MI|PR|BC|DR|BL|SH|TS|FZ)?(DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+$/;
+    /^(?:(?:\+|-|VC)?(?:MI|PR|BC|DR|BL|SH|TS|FZ)?(?:DZ|RA|SN|SG|IC|PL|GR|GS|UP|BR|FG|FU|VA|DU|SA|HZ|PO|SQ|FC|SS|DS)+|(?:\+|-|VC)?(?:TS|SH))$/;
   const cloudRegex = /^(FEW|SCT|BKN|OVC|VV)(\d{3})(CB|TCU)?$/;
   const tempRegex = /^(M?\d{2})\/(M?\d{2})$/;
   const qnhRegex = /^Q(\d{4})$/;
@@ -241,15 +263,16 @@ function parseMetarLine(
       ? Number((tempC - dewpointC).toFixed(1))
       : null;
 
+  // Ambang Kategori Penerbangan ICAO/FAA (100% sinkron dengan skrip Google Colab)
   let flightCategory = "VFR";
   const vis = visibilityM ?? 9999;
-  const ceil = lowestCeilingFt ?? 99999;
+  const ceil = lowestCeilingFt ?? 10000;
 
-  if (vis < 1500 || ceil < 500) {
+  if (ceil < 500 || vis < 1600) {
     flightCategory = "LIFR";
-  } else if (vis < 3000 || ceil < 1000) {
+  } else if (ceil < 1000 || vis < 4800) {
     flightCategory = "IFR";
-  } else if (vis <= 5000 || ceil <= 3000) {
+  } else if (ceil <= 3000 || vis <= 8000) {
     flightCategory = "MVFR";
   }
 
@@ -291,7 +314,6 @@ export default function MachineLearningTab() {
   );
   const [dbErrorMsg, setDbErrorMsg] = useState("");
 
-  // Switcher Mode: "DB_INGEST" (Input ke Supabase) vs "DB_EXPORT_CSV" (Download CSV dari Supabase untuk Colab)
   const [warehouseTab, setWarehouseTab] = useState<
     "DB_INGEST" | "DB_EXPORT_CSV"
   >("DB_INGEST");
@@ -304,7 +326,7 @@ export default function MachineLearningTab() {
   const [rawArchiveInput, setRawArchiveInput] = useState("");
   const [isUploading, setIsUploading] = useState(false);
 
-  // State Mode 2: Download CSV Langsung dari Database Supabase (Multi-Tahun untuk Google Colab)
+  // State Mode 2: Unduh CSV Gabungan dari Database Supabase untuk Google Colab
   const [exportIcao, setExportIcao] = useState<string>("ALL");
   const [exportStartYear, setExportStartYear] = useState(now.getUTCFullYear());
   const [exportStartMonth, setExportStartMonth] = useState(1);
@@ -321,7 +343,7 @@ export default function MachineLearningTab() {
     if (!supabase) {
       setDbStatus("ERROR");
       setDbErrorMsg(
-        "Env NEXT_PUBLIC_SUPABASE_URL / ANON_KEY belum diisi di .env.local",
+        "Variabel lingkungan NEXT_PUBLIC_SUPABASE_URL / ANON_KEY belum dikonfigurasi pada .env.local",
       );
       return;
     }
@@ -351,7 +373,6 @@ export default function MachineLearningTab() {
     fetchDbStats();
   }, [fetchDbStats]);
 
-  // Sinkronkan filter stasiun export saat user mengganti stasiun di header
   useEffect(() => {
     setExportIcao(selectedIcao);
   }, [selectedIcao]);
@@ -369,7 +390,7 @@ export default function MachineLearningTab() {
     if (lines.length === 0) {
       setUploadFeedback({
         type: "error",
-        text: "Tempelkan minimal 1 baris data METAR/SPECI terlebih dahulu.",
+        text: "Tempelkan minimal 1 baris sandi METAR/SPECI terlebih dahulu.",
       });
       return;
     }
@@ -391,7 +412,7 @@ export default function MachineLearningTab() {
     if (parsedRows.length === 0) {
       setUploadFeedback({
         type: "error",
-        text: "Tidak ada baris yang valid. Pastikan tiap baris memuat kode ICAO (4 huruf) dan waktu DDHHMMZ.",
+        text: "Tidak ditemukan baris sandi yang valid. Pastikan setiap baris memuat kode ICAO (4 huruf) dan grup waktu DDHHMMZ.",
       });
       return;
     }
@@ -419,7 +440,7 @@ export default function MachineLearningTab() {
       const icaoSummary = Array.from(detectedIcaos).join(", ");
       setUploadFeedback({
         type: "success",
-        text: `Berhasil menyimpan ${dedupedRows.length} observasi (${icaoSummary}) ke Database${
+        text: `Berhasil menyimpan ${dedupedRows.length.toLocaleString("id-ID")} observasi (${icaoSummary}) ke basis data${
           skipped > 0 ? ` (${skipped} baris non-METAR dilewati)` : ""
         }.`,
       });
@@ -439,14 +460,14 @@ export default function MachineLearningTab() {
           : "Gagal menyimpan data ke Supabase.";
       setUploadFeedback({
         type: "error",
-        text: `Error Supabase: ${msg}`,
+        text: `Kesalahan Basis Data: ${msg}`,
       });
     } finally {
       setIsUploading(false);
     }
   };
 
-  // MODE 2: Tarik Data dari Database Supabase & Download sebagai 1 File CSV (Untuk Google Colab)
+  // MODE 2: Tarik Data dari Database Supabase & Unduh sebagai 1 File CSV
   const handleExportDbToColabCsv = async () => {
     if (!supabase) return;
     setUploadFeedback(null);
@@ -465,7 +486,6 @@ export default function MachineLearningTab() {
     const startIso = new Date(
       Date.UTC(exportStartYear, exportStartMonth - 1, 1, 0, 0, 0),
     ).toISOString();
-    // Awal bulan berikutnya (exclusive upper bound) agar mencakup seluruh hari terakhir di bulan akhir
     const endIsoExclusive = new Date(
       Date.UTC(exportEndYear, exportEndMonth, 1, 0, 0, 0),
     ).toISOString();
@@ -503,9 +523,9 @@ export default function MachineLearningTab() {
       if (allRecords.length === 0) {
         setUploadFeedback({
           type: "error",
-          text: `Tidak ditemukan data di Database untuk ${
+          text: `Tidak ditemukan observasi untuk ${
             exportIcao === "ALL" ? "Semua Stasiun" : exportIcao
-          } pada rentang ${exportStartYear}-${String(exportStartMonth).padStart(2, "0")} s/d ${exportEndYear}-${String(exportEndMonth).padStart(2, "0")}.`,
+          } pada periode ${exportStartYear}-${String(exportStartMonth).padStart(2, "0")} s/d ${exportEndYear}-${String(exportEndMonth).padStart(2, "0")}.`,
         });
         return;
       }
@@ -569,7 +589,7 @@ export default function MachineLearningTab() {
 
       setUploadFeedback({
         type: "success",
-        text: `Berhasil mengunduh ${allRecords.length.toLocaleString("id-ID")} baris observasi dari Database ke '${fileName}' (siap di-upload ke Google Colab).`,
+        text: `Berhasil mengekspor ${allRecords.length.toLocaleString("id-ID")} baris observasi ke '${fileName}' (siap digunakan pada Google Colab).`,
       });
     } catch (err: unknown) {
       const msg =
@@ -578,7 +598,7 @@ export default function MachineLearningTab() {
           : "Gagal mengekspor data dari Supabase.";
       setUploadFeedback({
         type: "error",
-        text: `Error Export CSV: ${msg}`,
+        text: `Kesalahan Ekspor CSV: ${msg}`,
       });
     } finally {
       setIsExportingCsv(false);
@@ -593,7 +613,7 @@ export default function MachineLearningTab() {
 
   return (
     <div className="space-y-6">
-      {/* 1. PANEL STATUS DATABASE SUPABASE & FILTER STASIUN */}
+      {/* 1. PANEL REPOSITORI OBSERVASI METAR/SPECI & FILTER STASIUN */}
       <section className="bg-white/90 border border-slate-200/90 rounded-2xl p-5 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-200">
           <div className="flex items-start gap-3">
@@ -603,7 +623,7 @@ export default function MachineLearningTab() {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base md:text-lg font-extrabold text-slate-800">
-                  Dataset Warehouse
+                  Repositori Dataset METAR / SPECI
                 </h2>
                 {dbStatus === "CONNECTED" && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
@@ -614,18 +634,18 @@ export default function MachineLearningTab() {
                 )}
                 {dbStatus === "CHECKING" && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">
-                    Mengecek koneksi...
+                    Memeriksa koneksi...
                   </span>
                 )}
                 {dbStatus === "ERROR" && (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700">
-                    Belum Terhubung
+                    Tidak Terhubung
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Dataset otomatis dipisahkan per kode ICAO stasiun agar setiap
-                bandara memiliki karakteristik model ML/DL tersendiri.
+                Observasi dikelola secara spesifik per kode stasiun ICAO untuk
+                menjaga akurasi representasi klimatologi lokal setiap bandara.
               </p>
             </div>
           </div>
@@ -652,7 +672,7 @@ export default function MachineLearningTab() {
               onClick={fetchDbStats}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
             >
-              <RefreshCw size={14} /> Refresh
+              <RefreshCw size={14} /> Muat Ulang
             </button>
           </div>
         </div>
@@ -664,7 +684,7 @@ export default function MachineLearningTab() {
           </div>
         )}
 
-        {/* SWITCHER TERPISAH: INPUT DATABASE VS EXPORT CSV COLAB */}
+        {/* PEMILIH MODE: INPUT OBSERVASI VS EKSPOR CSV PELATIHAN */}
         <div className="mt-4">
           <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 mb-4 gap-1">
             <button
@@ -680,7 +700,7 @@ export default function MachineLearningTab() {
               }`}
             >
               <UploadCloud size={15} />
-              1. Input Arsip ke Database
+              1. Input Observasi ke Basis Data
             </button>
 
             <button
@@ -696,17 +716,17 @@ export default function MachineLearningTab() {
               }`}
             >
               <FileSpreadsheet size={15} />
-              2. Download CSV untuk Google Colab
+              2. Ekspor CSV untuk Pelatihan Colab
             </button>
           </div>
 
-          {/* TAB 1: INPUT ARSIP KE DATABASE SUPABASE */}
+          {/* TAB 1: INPUT ARSIP / OBSERVASI TERBARU KE BASIS DATA */}
           {warehouseTab === "DB_INGEST" && (
             <div className="space-y-3 p-4 rounded-2xl bg-rose-50/40 border border-rose-200/70">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2">
                   <label className="text-xs font-bold text-slate-600">
-                    Tahun Arsip:
+                    Tahun Observasi:
                   </label>
                   <input
                     type="number"
@@ -720,7 +740,7 @@ export default function MachineLearningTab() {
 
                 <div className="flex items-center gap-2">
                   <label className="text-xs font-bold text-slate-600">
-                    Bulan Arsip:
+                    Bulan Observasi:
                   </label>
                   <select
                     value={archiveMonth}
@@ -736,8 +756,8 @@ export default function MachineLearningTab() {
                 </div>
 
                 <span className="text-[11px] text-slate-500">
-                  *Kode ICAO terdeteksi otomatis dari masing-masing baris sandi
-                  dan disimpan ke Database.
+                  *Kode stasiun ICAO diekstraksi otomatis dari setiap baris
+                  sandi METAR/SPECI.
                 </span>
               </div>
 
@@ -745,7 +765,7 @@ export default function MachineLearningTab() {
                 rows={4}
                 value={rawArchiveInput}
                 onChange={(e) => setRawArchiveInput(e.target.value)}
-                placeholder="Paste arsip data METAR / SPECI bulanan di sini (1 baris per sandi, contoh: METAR XXXX 260000Z 14006KT 9999 FEW020 28/23 Q1011=)..."
+                placeholder="Tempelkan data observasi METAR / SPECI terbaru atau arsip bulanan di sini (1 baris per sandi, contoh: METAR WALS 300500Z 14006KT 9999 FEW020 31/24 Q1009=)..."
                 className="w-full p-3.5 rounded-xl border border-slate-300 bg-white font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#b84a39]/30 focus:border-[#b84a39]"
               />
 
@@ -757,8 +777,8 @@ export default function MachineLearningTab() {
                 >
                   <UploadCloud size={16} />
                   {isUploading
-                    ? "Menyimpan ke Supabase..."
-                    : "Parse & Simpan ke Database"}
+                    ? "Menyimpan ke Basis Data..."
+                    : "Ekstraksi & Simpan ke Basis Data"}
                 </button>
 
                 {uploadFeedback && (
@@ -781,18 +801,17 @@ export default function MachineLearningTab() {
             </div>
           )}
 
-          {/* TAB 2: DOWNLOAD CSV DARI DATABASE (MULTI-TAHUN UNTUK GOOGLE COLAB) */}
+          {/* TAB 2: EKSPOR CSV MULTI-PERIODE UNTUK PELATIHAN GOOGLE COLAB */}
           {warehouseTab === "DB_EXPORT_CSV" && (
             <div className="space-y-3.5 p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200/80">
               <p className="text-xs text-emerald-900 font-medium">
-                Tarik langsung data observasi yang sudah tersimpan di Database
-                menjadi <b>1 file CSV gabungan</b> (mendukung rentang
-                multi-bulan &amp; bertahun-tahun) untuk di-upload ke Google
+                Ekspor seri waktu observasi yang tersimpan pada basis data
+                menjadi <b>1 file CSV terstruktur</b> (mendukung rentang
+                multi-bulan dan multi-tahun) untuk pelatihan model pada Google
                 Colab.
               </p>
 
               <div className="flex flex-wrap items-center gap-3">
-                {/* Filter Stasiun ICAO */}
                 <div className="flex items-center gap-2 bg-white border border-emerald-200 px-2.5 py-1.5 rounded-xl">
                   <span className="text-xs font-bold text-emerald-900">
                     Stasiun:
@@ -800,7 +819,7 @@ export default function MachineLearningTab() {
                   <select
                     value={exportIcao}
                     onChange={(e) => setExportIcao(e.target.value)}
-                    aria-label="Stasiun Export CSV"
+                    aria-label="Stasiun Ekspor CSV"
                     className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600 max-w-[200px]"
                   >
                     <option value="ALL">Semua Stasiun</option>
@@ -812,10 +831,9 @@ export default function MachineLearningTab() {
                   </select>
                 </div>
 
-                {/* Rentang Awal */}
                 <div className="flex items-center gap-2 bg-white border border-emerald-200 px-2.5 py-1.5 rounded-xl">
                   <span className="text-xs font-bold text-emerald-900">
-                    Dari:
+                    Periode Awal:
                   </span>
                   <input
                     type="number"
@@ -827,7 +845,7 @@ export default function MachineLearningTab() {
                       setExportStartYear(y);
                       if (y > exportEndYear) setExportEndYear(y);
                     }}
-                    aria-label="Tahun Awal Export"
+                    aria-label="Tahun Awal Ekspor"
                     className="w-20 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
                   />
                   <select
@@ -842,7 +860,7 @@ export default function MachineLearningTab() {
                         setExportEndMonth(m);
                       }
                     }}
-                    aria-label="Bulan Awal Export"
+                    aria-label="Bulan Awal Ekspor"
                     className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
                   >
                     {MONTHS_ID.map((nama, idx) => (
@@ -853,10 +871,9 @@ export default function MachineLearningTab() {
                   </select>
                 </div>
 
-                {/* Rentang Akhir */}
                 <div className="flex items-center gap-2 bg-white border border-emerald-200 px-2.5 py-1.5 rounded-xl">
                   <span className="text-xs font-bold text-emerald-900">
-                    Sampai:
+                    Periode Akhir:
                   </span>
                   <input
                     type="number"
@@ -864,13 +881,13 @@ export default function MachineLearningTab() {
                     max={2099}
                     value={exportEndYear}
                     onChange={(e) => setExportEndYear(Number(e.target.value))}
-                    aria-label="Tahun Akhir Export"
+                    aria-label="Tahun Akhir Ekspor"
                     className="w-20 px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
                   />
                   <select
                     value={exportEndMonth}
                     onChange={(e) => setExportEndMonth(Number(e.target.value))}
-                    aria-label="Bulan Akhir Export"
+                    aria-label="Bulan Akhir Ekspor"
                     className="px-2 py-1 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600"
                   >
                     {MONTHS_ID.map((nama, idx) => (
@@ -891,8 +908,8 @@ export default function MachineLearningTab() {
                 >
                   <Download size={16} />
                   {isExportingCsv
-                    ? "Mengambil Data dari Database..."
-                    : "Download 1 CSV Gabungan (Untuk Google Colab)"}
+                    ? "Mengekspor Observasi..."
+                    : "Unduh CSV Gabungan (Google Colab)"}
                 </button>
 
                 {uploadFeedback && (
@@ -917,7 +934,7 @@ export default function MachineLearningTab() {
         </div>
       </section>
 
-      {/* 2. KOMPONEN TERPISAH KHUSUS 8 MODUL ML/DL & MODEL REGISTRY */}
+      {/* 2. WORKSPACE 8 MODUL PREDIKSI & EVALUASI MODEL */}
       <MlModulesWorkspace
         selectedIcao={selectedIcao}
         dbStatus={dbStatus}

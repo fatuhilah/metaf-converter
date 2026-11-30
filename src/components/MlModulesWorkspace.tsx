@@ -5,9 +5,9 @@ import {
   Eye,
   CloudLightning,
   Wind,
-  Layers,
-  History,
-  ShieldAlert,
+  Thermometer,
+  CloudRain,
+  Gauge,
   Plane,
   Timer,
   CheckCircle2,
@@ -42,11 +42,11 @@ const COLAB_TRAINING_URL =
 export type MlModelKey =
   | "VISIBILITY_NOWCAST"
   | "TS_CB_PREDICTION"
-  | "WIND_SHEAR_BILSTM"
   | "FLIGHT_CATEGORY_TFT"
-  | "WEATHER_CLUSTERING"
-  | "ANALOG_FORECASTING"
-  | "ANOMALY_QC"
+  | "WIND_SHEAR_BILSTM"
+  | "TEMPERATURE_NOWCAST"
+  | "RAIN_PREDICTION"
+  | "QNH_NOWCAST"
   | "WEATHER_PERSISTENCE";
 
 interface MlModuleMeta {
@@ -61,10 +61,10 @@ interface MlModuleMeta {
 const ML_MODELS: MlModuleMeta[] = [
   {
     key: "VISIBILITY_NOWCAST",
-    title: "Nowcasting Visibilitas & Kabut/Asap",
+    title: "Nowcasting Jarak Pandang & Kabut (Fog)",
     algo: "XGB + RF + LSTM + 1D-CNN",
     filePrefix: "vis_nowcast",
-    desc: "Memprediksi visibilitas minimum (meter) serta peluang kabut/asap 1–3 jam ke depan dari tren RH, FSI, T-Td, angin, dan QNH.",
+    desc: "Memprediksi jarak pandang mendatar minimum (meter) serta indikasi kabut (Fog: FG & < 1.000 m) 1 jam ke depan dari tren RH, T-Td, angin, dan QNH.",
     icon: Eye,
   },
   {
@@ -72,7 +72,7 @@ const ML_MODELS: MlModuleMeta[] = [
     title: "Prediksi Thunderstorm / CB Lokal",
     algo: "XGB + RF + LSTM + 1D-CNN",
     filePrefix: "ts_cb",
-    desc: "Mendeteksi peluang pertumbuhan awan CB dan kejadian TS/TSRA dalam 30–180 menit ke depan berdasarkan prekursor permukaan.",
+    desc: "Mendeteksi probabilitas pertumbuhan awan Cumulonimbus (CB) dan kejadian TS/TSRA dalam 1 jam ke depan berdasarkan prekursor permukaan.",
     icon: CloudLightning,
   },
   {
@@ -80,47 +80,47 @@ const ML_MODELS: MlModuleMeta[] = [
     title: "Prediksi Flight Category & Ceiling",
     algo: "XGB + RF + LSTM + 1D-CNN",
     filePrefix: "flight_cat",
-    desc: "Klasifikasi probabilistik kategori penerbangan (VFR, MVFR, IFR, LIFR) dan ketinggian dasar awan rendah 1–3 jam ke depan.",
+    desc: "Klasifikasi probabilistik kategori operasi penerbangan (VFR, MVFR, IFR, LIFR) dan batas awan rendah dalam 1 jam ke depan.",
     icon: Plane,
   },
   {
     key: "WIND_SHEAR_BILSTM",
-    title: "Prediksi Wind Shear & Pergeseran Angin",
+    title: "Prediksi Wind Gust & Wind Shift Permukaan",
     algo: "XGB + RF + Bi-LSTM + 1D-CNN",
     filePrefix: "wind_shear",
-    desc: "Memprediksi lonjakan gust dan perubahan arah angin mendadak (≥45°) di area approach dan take-off bandara.",
+    desc: "Memprediksi potensi kecepatan angin ≥ 15 kt, gust ≥ 18 kt, atau pergeseran arah angin permukaan ≥ 45° dalam 1 jam ke depan.",
     icon: Wind,
   },
   {
-    key: "WEATHER_CLUSTERING",
-    title: "Klasterisasi Rezim Cuaca Bandara",
-    algo: "K-Means + RF + LSTM + 1D-CNN",
-    filePrefix: "wx_cluster",
-    desc: "Mengelompokkan observasi METAR/SPECI ke dalam 4 rezim cuaca khas stasiun (angin laut, monsun, pemanasan terik, konvektif).",
-    icon: Layers,
+    key: "TEMPERATURE_NOWCAST",
+    title: "Nowcasting Suhu Udara Permukaan",
+    algo: "XGB + RF + LSTM + 1D-CNN",
+    filePrefix: "temp_nowcast",
+    desc: "Memprediksi suhu udara permukaan (°C) 1 jam ke depan untuk pemantauan siklus termal diurnal, grup suhu TAF, dan evaluasi Density Altitude.",
+    icon: Thermometer,
   },
   {
-    key: "ANALOG_FORECASTING",
-    title: "Analog Forecasting (Pola Historis)",
-    algo: "PCA + SVD + LSTM + 1D-CNN",
-    filePrefix: "analog_enc",
-    desc: "Mencari 5 kejadian historis di arsip Supabase yang pola perubahan METAR 3 jam terakhirnya paling mirip dengan hari ini.",
-    icon: History,
+    key: "RAIN_PREDICTION",
+    title: "Prediksi Presipitasi / Hujan Permukaan",
+    algo: "XGB + RF + LSTM + 1D-CNN",
+    filePrefix: "rain_pred",
+    desc: "Memprediksi peluang kejadian presipitasi (RA, SHRA, DZ) dalam 1 jam ke depan untuk antisipasi kondisi landas pacu basah (wet runway).",
+    icon: CloudRain,
   },
   {
-    key: "ANOMALY_QC",
-    title: "Deteksi Anomali Sensor & Audit QC",
-    algo: "PCA + RF + LSTM-AE + CNN-AE",
-    filePrefix: "anomaly_qc",
-    desc: "Mendeteksi anomali pembacaan sensor AWOS (lompatan mendadak) atau kombinasi parameter cuaca yang menyimpang secara klimatologis.",
-    icon: ShieldAlert,
+    key: "QNH_NOWCAST",
+    title: "Nowcasting Tekanan Udara (QNH)",
+    algo: "XGB + RF + LSTM + 1D-CNN",
+    filePrefix: "qnh_nowcast",
+    desc: "Memprediksi tekanan atmosfer permukaan QNH (hPa) 1 jam ke depan guna mendukung kalibrasi altimeter pesawat dan deteksi konvergensi lokal.",
+    icon: Gauge,
   },
   {
     key: "WEATHER_PERSISTENCE",
-    title: "Prediksi Durasi & Waktu Reda Cuaca",
+    title: "Prediksi Durasi Pemulihan Cuaca",
     algo: "XGB + RF + LSTM + 1D-CNN",
     filePrefix: "clearing_time",
-    desc: "Memprediksi estimasi waktu pemulihan (menit/jam hingga kembali VFR) saat hujan lebat, TSRA, atau kabut sedang berlangsung.",
+    desc: "Memprediksi estimasi durasi pemulihan (menit hingga kembali VFR) ketika fenomena cuaca signifikan sedang berlangsung di bandara.",
     icon: Timer,
   },
 ];
@@ -187,6 +187,7 @@ interface VerificationMetricRow {
   roc_auc?: number;
   pr_auc?: number;
   acc?: number;
+  eventCount?: number;
   nModels?: number;
   label?: string;
 }
@@ -205,19 +206,34 @@ interface ModuleEvalPayload {
 
 interface StationScientificMetrics {
   icao: string;
+  forecastHorizon?: string;
   totalSamples: number;
   trainSamples: number;
   testSamples: number;
   modules: Record<string, ModuleEvalPayload>;
 }
 
-type Q1GalleryKey =
+type GalleryTabKey =
   | "MODULE_MAIN"
+  | "SCATTER_RES"
+  | "LOSS_VIS"
+  | "LOSS_TEMP"
   | "LEADERBOARD"
   | "TAYLOR"
   | "ROEBBER"
   | "ABLATION_FI"
   | "CORR";
+
+function formatFormalConfigName(rawKey: string): string {
+  if (rawKey === "XGB+RF+LSTM+CNN" || rawKey === "Grand Ensemble") {
+    return "Ensemble (XGB+RF+LSTM+CNN)";
+  }
+  return rawKey;
+}
+
+function formatOrderLabel(nModels: number): string {
+  return nModels === 1 ? "Single" : `${nModels}-Model`;
+}
 
 function TimeSeriesForecastChart({
   chartData,
@@ -274,7 +290,7 @@ function TimeSeriesForecastChart({
         </div>
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
           <span className="inline-flex items-center gap-1.5 text-amber-600">
-            <span className="w-3 h-0.5 bg-amber-500 inline-block" /> Observation
+            <span className="w-3 h-0.5 bg-amber-500 inline-block" /> Observed
           </span>
           {lastPt?.xgbPred !== null && (
             <span className="inline-flex items-center gap-1.5 text-blue-600">
@@ -506,7 +522,7 @@ export default function MlModulesWorkspace({
     "SUMMARY",
   );
   const [activeGalleryTab, setActiveGalleryTab] =
-    useState<Q1GalleryKey>("MODULE_MAIN");
+    useState<GalleryTabKey>("MODULE_MAIN");
 
   const activeModelMeta =
     ML_MODELS.find((m) => m.key === selectedModel) || ML_MODELS[0];
@@ -520,8 +536,13 @@ export default function MlModulesWorkspace({
     CNN: null,
   });
 
-  // URL 7 Grafik Q1/Q2 + 1 Tabel CSV Mentah dari Google Colab
-  const [evalChartUrl, setEvalChartUrl] = useState<string | null>(null);
+  // URL 11 Gambar Evaluasi Ilmiah & 2 CSV Publikasi dari Google Colab
+  const [visChartUrl, setVisChartUrl] = useState<string | null>(null);
+  const [scatterChartUrl, setScatterChartUrl] = useState<string | null>(null);
+  const [lossVisChartUrl, setLossVisChartUrl] = useState<string | null>(null);
+  const [lossTempChartUrl, setLossTempChartUrl] = useState<string | null>(null);
+  const [tempChartUrl, setTempChartUrl] = useState<string | null>(null);
+  const [qnhChartUrl, setQnhChartUrl] = useState<string | null>(null);
   const [tscbChartUrl, setTscbChartUrl] = useState<string | null>(null);
   const [corrChartUrl, setCorrChartUrl] = useState<string | null>(null);
   const [taylorChartUrl, setTaylorChartUrl] = useState<string | null>(null);
@@ -532,9 +553,10 @@ export default function MlModulesWorkspace({
   const [ablationFiChartUrl, setAblationFiChartUrl] = useState<string | null>(
     null,
   );
-  const [leaderboardCsvUrl, setLeaderboardCsvUrl] = useState<string | null>(
+  const [verificationCsvUrl, setVerificationCsvUrl] = useState<string | null>(
     null,
   );
+  const [actualPredCsvUrl, setActualPredCsvUrl] = useState<string | null>(null);
 
   const [stationMetrics, setStationMetrics] =
     useState<StationScientificMetrics | null>(null);
@@ -560,28 +582,34 @@ export default function MlModulesWorkspace({
     });
   };
 
-  const applyCombinationString = (comboStr: string) => {
-    setSelectedEngines(parseCombinationString(comboStr));
+  const applyConfigurationString = (cfgStr: string) => {
+    setSelectedEngines(parseCombinationString(cfgStr));
   };
 
-  const getCombinationBadge = () => {
+  const getConfigurationBadge = () => {
     const n = selectedEngines.length;
-    if (n === 1) return `Mode Single (${selectedEngines[0]})`;
-    if (n === 4) return "Grand 4-Model Super Ensemble (15/15)";
-    return `Kombinasi ${n}-Model Ensemble (${selectedEngines.join(" + ")})`;
+    if (n === 1) return `Single Model (${selectedEngines[0]})`;
+    if (n === 4) return "4-Model Ensemble (XGB + RF + LSTM + CNN)";
+    return `${n}-Model Ensemble (${selectedEngines.join(" + ")})`;
   };
 
   const checkCloudAssets = useCallback(async () => {
     if (!supabase || selectedIcao === "ALL") {
       setModelUrls({ XGBOOST: null, RF: null, LSTM: null, CNN: null });
-      setEvalChartUrl(null);
+      setVisChartUrl(null);
+      setScatterChartUrl(null);
+      setLossVisChartUrl(null);
+      setLossTempChartUrl(null);
+      setTempChartUrl(null);
+      setQnhChartUrl(null);
       setTscbChartUrl(null);
       setCorrChartUrl(null);
       setTaylorChartUrl(null);
       setRoebberChartUrl(null);
       setLeaderboardChartUrl(null);
       setAblationFiChartUrl(null);
-      setLeaderboardCsvUrl(null);
+      setVerificationCsvUrl(null);
+      setActualPredCsvUrl(null);
       setStationMetrics(null);
       return;
     }
@@ -613,13 +641,19 @@ export default function MlModulesWorkspace({
         uLstm,
         uCnn,
         foundVisPng,
+        foundScatterPng,
+        foundLossVisPng,
+        foundLossTempPng,
+        foundTempPng,
+        foundQnhPng,
         foundTscbPng,
         foundCorrPng,
         foundTaylorPng,
         foundRoebberPng,
         foundLeaderboardPng,
         foundAblationFiPng,
-        foundCsvUrl,
+        foundVerCsvUrl,
+        foundActPredCsvUrl,
         foundJsonUrl,
       ] = await Promise.all([
         resolvePublicUrl([
@@ -630,13 +664,22 @@ export default function MlModulesWorkspace({
         resolvePublicUrl([`lstm_${activeModelMeta.filePrefix}_${pfx}.onnx`]),
         resolvePublicUrl([`cnn_${activeModelMeta.filePrefix}_${pfx}.onnx`]),
         resolvePublicUrl([`eval_chart_${pfx}.png`]),
+        resolvePublicUrl([`eval_scatter_${pfx}.png`]),
+        resolvePublicUrl([`eval_loss_${pfx}.png`]),
+        resolvePublicUrl([`eval_loss_temp_${pfx}.png`]),
+        resolvePublicUrl([`eval_temp_${pfx}.png`]),
+        resolvePublicUrl([`eval_qnh_${pfx}.png`]),
         resolvePublicUrl([`eval_tscb_${pfx}.png`]),
         resolvePublicUrl([`eval_corr_${pfx}.png`]),
         resolvePublicUrl([`eval_taylor_${pfx}.png`]),
         resolvePublicUrl([`eval_roebber_${pfx}.png`]),
         resolvePublicUrl([`eval_leaderboard_${pfx}.png`]),
         resolvePublicUrl([`eval_ablation_fi_${pfx}.png`]),
-        resolvePublicUrl([`table_verification_15combos_${pfx}.csv`]),
+        resolvePublicUrl([
+          `table_verification_15configs_${pfx}.csv`,
+          `table_verification_15combos_${pfx}.csv`,
+        ]),
+        resolvePublicUrl([`table_actual_vs_predicted_${pfx}.csv`]),
         resolvePublicUrl([`metrics_${pfx}.json`]),
       ]);
 
@@ -646,14 +689,20 @@ export default function MlModulesWorkspace({
         LSTM: uLstm,
         CNN: uCnn,
       });
-      setEvalChartUrl(foundVisPng);
+      setVisChartUrl(foundVisPng);
+      setScatterChartUrl(foundScatterPng);
+      setLossVisChartUrl(foundLossVisPng);
+      setLossTempChartUrl(foundLossTempPng);
+      setTempChartUrl(foundTempPng);
+      setQnhChartUrl(foundQnhPng);
       setTscbChartUrl(foundTscbPng);
       setCorrChartUrl(foundCorrPng);
       setTaylorChartUrl(foundTaylorPng);
       setRoebberChartUrl(foundRoebberPng);
       setLeaderboardChartUrl(foundLeaderboardPng);
       setAblationFiChartUrl(foundAblationFiPng);
-      setLeaderboardCsvUrl(foundCsvUrl);
+      setVerificationCsvUrl(foundVerCsvUrl);
+      setActualPredCsvUrl(foundActPredCsvUrl);
 
       if (foundJsonUrl) {
         const jRes = await fetch(foundJsonUrl);
@@ -697,7 +746,7 @@ export default function MlModulesWorkspace({
     if (validFiles.length === 0) {
       setModelUploadFeedback({
         type: "error",
-        text: "Pilih file .onnx, metrics_<icao>.json, eval_*.png, atau table_verification_*.csv hasil ekstrak ZIP Colab.",
+        text: "Pilih file .onnx, metrics_<icao>.json, eval_*.png, atau table_*.csv dari hasil ekstraksi ZIP Google Colab.",
       });
       return;
     }
@@ -735,12 +784,11 @@ export default function MlModulesWorkspace({
         uploadedCount++;
       }
 
-      // Bersihkan cache sesi ONNX di memori browser agar bobot terbaru langsung dipakai
       clearOnnxSessionCache();
 
       setModelUploadFeedback({
         type: "success",
-        text: `Berhasil mengunggah ${uploadedCount} file model, grafik Q1/Q2, & metrik ke Cloud Registry!`,
+        text: `Berhasil mengunggah ${uploadedCount} artefak model (+1 jam), grafik evaluasi, dan tabel CSV ke Cloud Registry.`,
       });
 
       if (detectedIcao && selectedIcao !== detectedIcao && onAutoSelectIcao) {
@@ -766,7 +814,7 @@ export default function MlModulesWorkspace({
     if (!supabase) return;
     if (selectedIcao === "ALL") {
       setPredictionError(
-        "Pilih stasiun ICAO spesifik terlebih dahulu pada dropdown di atas (bukan Semua Stasiun).",
+        "Pilih kode stasiun ICAO spesifik terlebih dahulu pada pemilih stasiun di atas.",
       );
       return;
     }
@@ -776,8 +824,6 @@ export default function MlModulesWorkspace({
     setResult(null);
 
     try {
-      const fetchLimit = selectedModel === "ANALOG_FORECASTING" ? 600 : 24;
-
       const { data, error } = await supabase
         .from("metar_observations")
         .select(
@@ -785,7 +831,7 @@ export default function MlModulesWorkspace({
         )
         .eq("icao_code", selectedIcao)
         .order("obs_time", { ascending: false })
-        .limit(fetchLimit);
+        .limit(24);
 
       if (error) throw new Error(error.message);
 
@@ -832,31 +878,116 @@ export default function MlModulesWorkspace({
     activeModEval?.ablation15Regression ||
     activeModEval?.ablation15Verification,
   );
+  const regDecimals =
+    selectedModel === "TEMPERATURE_NOWCAST" || selectedModel === "QNH_NOWCAST"
+      ? 2
+      : 1;
 
-  // Susun daftar tab galeri grafik Q1/Q2 yang tersedia di Cloud Storage
-  const moduleMainChartUrl =
-    selectedModel === "TS_CB_PREDICTION" ? tscbChartUrl : evalChartUrl;
-  const moduleMainChartTitle =
-    selectedModel === "TS_CB_PREDICTION"
-      ? "TS/CB Timeline, Confusion Matrix, Multi-ROC & PR Curve"
-      : "Dynamic Multi-Order Visibility (Time-Series, Scatter & Residual)";
+  // Pemetaan grafik utama kontekstual (+1 jam, 300 observasi uji terakhir)
+  let moduleMainUrl = visChartUrl;
+  let moduleMainLabel = "Time-Series Visibilitas (+1j)";
+  let moduleMainTitle =
+    "Perbandingan Terpisah Single Model, 2-Model, 3-Model, dan 4-Model Ensemble terhadap Observasi Jarak Pandang (+1 Jam, 300 Data Uji Terakhir)";
+
+  if (selectedModel === "TS_CB_PREDICTION") {
+    moduleMainUrl = tscbChartUrl || roebberChartUrl;
+    moduleMainLabel = "Evaluasi TS/CB (+1j, ROC & PR)";
+    moduleMainTitle =
+      "Timeline Probabilitas TS/CB (+1 Jam, 300 Data Uji Terakhir), Confusion Matrix, Kurva ROC, dan Kurva Precision–Recall";
+  } else if (selectedModel === "TEMPERATURE_NOWCAST") {
+    moduleMainUrl = tempChartUrl || taylorChartUrl;
+    moduleMainLabel = "Time-Series Suhu Udara (+1j)";
+    moduleMainTitle =
+      "Perbandingan Terpisah Konfigurasi Model (Single s/d 4-Model Ensemble) terhadap Observasi Suhu Udara Permukaan (+1 Jam, 300 Data Uji Terakhir)";
+  } else if (selectedModel === "QNH_NOWCAST") {
+    moduleMainUrl = qnhChartUrl || taylorChartUrl;
+    moduleMainLabel = "Time-Series Tekanan QNH (+1j)";
+    moduleMainTitle =
+      "Perbandingan Terpisah Konfigurasi Model (Single s/d 4-Model Ensemble) terhadap Observasi Tekanan QNH (+1 Jam, 300 Data Uji Terakhir)";
+  } else if (
+    selectedModel === "RAIN_PREDICTION" ||
+    selectedModel === "WIND_SHEAR_BILSTM" ||
+    selectedModel === "FLIGHT_CATEGORY_TFT"
+  ) {
+    moduleMainUrl = roebberChartUrl || tscbChartUrl;
+    moduleMainLabel = "Roebber Verification Diagram";
+    moduleMainTitle =
+      "Diagram Verifikasi Kategorikal Roebber (+1 Jam: POD, Success Ratio, CSI, dan Frequency Bias)";
+  } else if (selectedModel === "WEATHER_PERSISTENCE") {
+    moduleMainUrl = taylorChartUrl || visChartUrl;
+    moduleMainLabel = "Taylor Diagram (4 Variabel)";
+    moduleMainTitle =
+      "Evaluasi Taylor Diagram (+1 Jam) untuk Jarak Pandang, Suhu Udara, Tekanan QNH, dan Durasi Pemulihan Cuaca";
+  }
 
   const availableGalleryTabs: {
-    key: Q1GalleryKey;
+    key: GalleryTabKey;
     label: string;
     title: string;
     url: string;
   }[] = [
-    ...(moduleMainChartUrl
+    ...(moduleMainUrl
       ? [
           {
             key: "MODULE_MAIN" as const,
-            label:
-              selectedModel === "TS_CB_PREDICTION"
-                ? "TS/CB ROC & PR"
-                : "Dynamic Visibilitas",
-            title: moduleMainChartTitle,
-            url: moduleMainChartUrl,
+            label: moduleMainLabel,
+            title: moduleMainTitle,
+            url: moduleMainUrl,
+          },
+        ]
+      : []),
+    ...(scatterChartUrl
+      ? [
+          {
+            key: "SCATTER_RES" as const,
+            label: "Scatter & Residual",
+            title:
+              "Validasi Scatter 1:1 (+1 Jam, Linear Fit) dan Distribusi Residual Error Konfigurasi Model",
+            url: scatterChartUrl,
+          },
+        ]
+      : []),
+    ...(lossVisChartUrl
+      ? [
+          {
+            key: "LOSS_VIS" as const,
+            label: "Loss Visibilitas",
+            title:
+              "Diagnostik Konvergensi Deep Learning — Jarak Pandang (+1 Jam: Training & Validation MAE, MSE, dan RMSE per Epoch — LSTM & 1D-CNN)",
+            url: lossVisChartUrl,
+          },
+        ]
+      : []),
+    ...(lossTempChartUrl
+      ? [
+          {
+            key: "LOSS_TEMP" as const,
+            label: "Loss Suhu Udara",
+            title:
+              "Diagnostik Konvergensi Deep Learning — Suhu Udara Permukaan (+1 Jam: Training & Validation MAE, MSE, dan RMSE per Epoch — LSTM & 1D-CNN)",
+            url: lossTempChartUrl,
+          },
+        ]
+      : []),
+    ...(taylorChartUrl && moduleMainUrl !== taylorChartUrl
+      ? [
+          {
+            key: "TAYLOR" as const,
+            label: "Taylor Diagram",
+            title:
+              "Evaluasi Taylor Diagram 2×2 pada Variabel Meteorologi Kontinu (+1 Jam, 15 Konfigurasi Model)",
+            url: taylorChartUrl,
+          },
+        ]
+      : []),
+    ...(roebberChartUrl && moduleMainUrl !== roebberChartUrl
+      ? [
+          {
+            key: "ROEBBER" as const,
+            label: "Roebber Diagram",
+            title:
+              "Diagram Verifikasi Kategorikal Roebber 2×2 (+1 Jam: Fog [FG & < 1.000 m], TS/CB, Hujan, dan Wind Gust/Shift)",
+            url: roebberChartUrl,
           },
         ]
       : []),
@@ -864,32 +995,10 @@ export default function MlModulesWorkspace({
       ? [
           {
             key: "LEADERBOARD" as const,
-            label: "Leaderboard 15-Combo",
+            label: "Matriks Verifikasi (15 Model)",
             title:
-              "Comprehensive 15-Model Ensemble Ablation & Verification Heatmap",
+              "Matriks Evaluasi Multi-Variabel (+1 Jam) pada 15 Konfigurasi Model (30% Out-of-Sample Test Set)",
             url: leaderboardChartUrl,
-          },
-        ]
-      : []),
-    ...(taylorChartUrl
-      ? [
-          {
-            key: "TAYLOR" as const,
-            label: "Taylor Diagram",
-            title:
-              "Taylor Diagram (15 Kombinasi: Correlation R, Standard Deviation, cRMSE)",
-            url: taylorChartUrl,
-          },
-        ]
-      : []),
-    ...(roebberChartUrl
-      ? [
-          {
-            key: "ROEBBER" as const,
-            label: "Roebber Diagram",
-            title:
-              "Roebber Performance Diagram 2×2 (POD vs Success Ratio, CSI & Bias)",
-            url: roebberChartUrl,
           },
         ]
       : []),
@@ -897,9 +1006,9 @@ export default function MlModulesWorkspace({
       ? [
           {
             key: "ABLATION_FI" as const,
-            label: "Ablation 1M→4M & FI",
+            label: "Sensitivitas Orde & Prediktor",
             title:
-              "Ensemble Complexity Gain (1M → 4M) & Multi-Hazard Physical Attribution",
+              "Analisis Sensitivitas Orde Ensemble (+1 Jam: Single s/d 4-Model) dan Atribusi Prediktor Fisik",
             url: ablationFiChartUrl,
           },
         ]
@@ -908,8 +1017,8 @@ export default function MlModulesWorkspace({
       ? [
           {
             key: "CORR" as const,
-            label: "Correlation Matrix",
-            title: "Pearson Correlation Matrix Antar-Variabel Meteorologi",
+            label: "Matriks Korelasi",
+            title: "Matriks Korelasi Pearson Antar-Prediktor Meteorologi",
             url: corrChartUrl,
           },
         ]
@@ -921,7 +1030,6 @@ export default function MlModulesWorkspace({
     availableGalleryTabs[0] ||
     null;
 
-  // Pengurutan otomatis Tabel Ablasi 15 Kombinasi
   const sortedAblationReg = activeModEval?.ablation15Regression
     ? Object.entries(activeModEval.ablation15Regression).sort(
         ([, a], [, b]) => a.rmse - b.rmse || b.r2 - a.r2,
@@ -935,19 +1043,29 @@ export default function MlModulesWorkspace({
       )
     : [];
 
+  const summaryVerModelNames = [
+    "XGBoost",
+    "Random Forest",
+    "PyTorch LSTM",
+    "1D-CNN",
+    "Ensemble",
+    "Grand Ensemble",
+  ];
+
   return (
     <div className="space-y-6">
-      {/* 1. GRID 8 MODUL ML / DL */}
+      {/* 1. GRID 8 MODUL SUPERVISED ML / DL (+1 JAM) */}
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <BrainCircuit size={20} className="text-[#b84a39]" />
             <h3 className="text-sm md:text-base font-extrabold text-slate-800">
-              Pilih Modul Model Machine Learning / Deep Learning
+              Pilih Modul Prediksi Machine Learning / Deep Learning (Horizon +1
+              Jam)
             </h3>
           </div>
           <span className="text-xs font-bold text-slate-600 bg-white/80 px-3 py-1 rounded-full border border-slate-200">
-            Target Stasiun:{" "}
+            Stasiun Aktif:{" "}
             <span className="text-[#b84a39]">
               {selectedIcao === "ALL" ? "Semua Stasiun" : selectedIcao}
             </span>
@@ -958,7 +1076,7 @@ export default function MlModulesWorkspace({
           {ML_MODELS.map((model) => {
             const Icon = model.icon;
             const isSelected = selectedModel === model.key;
-            const modBest =
+            const modOpt =
               stationMetrics?.modules?.[model.key]?.bestCombination;
             return (
               <button
@@ -988,7 +1106,9 @@ export default function MlModulesWorkspace({
                           : "bg-emerald-100 text-emerald-800"
                       }`}
                     >
-                      {modBest ? `Best: ${modBest}` : "4-Engine ONNX"}
+                      {modOpt
+                        ? `Optimal: ${modOpt === "XGB+RF+LSTM+CNN" ? "Ensemble (4M)" : modOpt}`
+                        : "4-Engine ONNX"}
                     </span>
                   </div>
                   <h4 className="font-extrabold text-xs md:text-sm leading-snug">
@@ -1008,7 +1128,7 @@ export default function MlModulesWorkspace({
         </div>
       </section>
 
-      {/* 2. WORKSPACE MODEL AKTIF */}
+      {/* 2. WORKSPACE KONFIGURASI & INFERENSI MODEL AKTIF */}
       <section className="bg-white/95 border border-slate-200 rounded-2xl p-5 md:p-6 shadow-sm space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div className="flex items-start gap-3">
@@ -1032,18 +1152,18 @@ export default function MlModulesWorkspace({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs transition-colors shrink-0"
           >
             <ExternalLink size={14} />
-            Buka Colab Training
+            Notebook Pelatihan Colab
           </a>
         </div>
 
-        {/* 4 MULTI-SELECT TOGGLE CHIPS (15 KOMBINASI DINAMIS + TOMBOL JUARA) */}
+        {/* PEMILIH KONFIGURASI ARSITEKTUR MODEL (15 KONFIGURASI) */}
         <div className="p-4 rounded-xl bg-slate-100/80 border border-slate-200 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700">
               <Cpu size={16} className="text-[#b84a39]" />
               <span>
-                Pilih Kombinasi Mesin (Single, 2-Model, 3-Model, atau 4-Model
-                Ensemble):
+                Konfigurasi Arsitektur Model (Single Model, 2-Model, 3-Model,
+                atau 4-Model Ensemble):
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1051,17 +1171,20 @@ export default function MlModulesWorkspace({
                 <button
                   type="button"
                   onClick={() =>
-                    applyCombinationString(activeModEval.bestCombination!)
+                    applyConfigurationString(activeModEval.bestCombination!)
                   }
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors cursor-pointer"
-                  title="Otomatis pilih kombinasi model dengan performa terbaik dari hasil Ablasi 15-Kombinasi"
+                  title="Terapkan konfigurasi model dengan metrik evaluasi +1 jam terbaik pada stasiun ini"
                 >
                   <Sparkles size={12} />
-                  Pakai Juara: {activeModEval.bestCombination}
+                  Gunakan Model Optimal:{" "}
+                  {activeModEval.bestCombination === "XGB+RF+LSTM+CNN"
+                    ? "Ensemble (4M)"
+                    : activeModEval.bestCombination}
                 </button>
               )}
               <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-slate-800 text-amber-200">
-                {getCombinationBadge()}
+                {getConfigurationBadge()}
               </span>
             </div>
           </div>
@@ -1111,7 +1234,7 @@ export default function MlModulesWorkspace({
               <div className="flex items-center gap-2 flex-wrap">
                 <FileCode2 size={16} className="text-[#b84a39]" />
                 <span className="text-xs font-extrabold text-slate-800">
-                  Cloud 4-Engine Registry ({selectedIcao})
+                  Cloud Model Registry ({selectedIcao})
                 </span>
               </div>
 
@@ -1148,12 +1271,12 @@ export default function MlModulesWorkspace({
               )}
 
               <p className="text-[11px] text-slate-500">
-                Upload seluruh isi folder ekstrak ZIP Colab (32 file{" "}
-                <code className="font-mono">.onnx</code>,{" "}
-                <code className="font-mono">metrics_{pfx}.json</code>, 7 gambar{" "}
-                <code className="font-mono">eval_*.png</code>, &amp;{" "}
-                <code className="font-mono">table_verification_*.csv</code>)
-                sekaligus lewat Batch Upload.
+                Unggah seluruh isi folder hasil ekstraksi ZIP Google Colab (32
+                file <code className="font-mono">.onnx</code>,{" "}
+                <code className="font-mono">metrics_{pfx}.json</code>, 11 gambar{" "}
+                <code className="font-mono">eval_*.png</code>, serta tabel{" "}
+                <code className="font-mono">table_*.csv</code>) melalui Batch
+                Upload.
               </p>
             </div>
 
@@ -1185,7 +1308,7 @@ export default function MlModulesWorkspace({
                 <Play size={15} />
                 {isPredicting
                   ? "Menghitung..."
-                  : `Jalankan (${selectedEngines.length} Model)`}
+                  : `Jalankan Inferensi (${selectedEngines.length} Model)`}
               </button>
             </div>
           </div>
@@ -1216,7 +1339,7 @@ export default function MlModulesWorkspace({
           </div>
         )}
 
-        {/* PANEL HASIL INFERENSI */}
+        {/* PANEL HASIL INFERENSI REAL-TIME (+1 JAM) */}
         {result && (
           <div className="p-5 rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 shadow-sm space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
@@ -1224,11 +1347,12 @@ export default function MlModulesWorkspace({
                 <div className="flex items-center gap-2">
                   <Activity size={18} className="text-[#b84a39]" />
                   <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    Hasil {result.icao} • {result.combinationLabel}
+                    Luaran Prediksi (+1 Jam) • {result.icao} •{" "}
+                    {result.combinationLabel}
                   </span>
                 </div>
                 <p className="text-xs font-mono text-slate-600 mt-1.5 bg-slate-100 px-2.5 py-1 rounded-lg inline-block">
-                  Basis Data: {result.latestRawMetar}
+                  Observasi Acuan: {result.latestRawMetar}
                 </p>
               </div>
 
@@ -1255,7 +1379,7 @@ export default function MlModulesWorkspace({
               {result.summary}
             </p>
 
-            {/* BREAKDOWN PER ENGINE YANG DIPILIH */}
+            {/* RINCIAN PREDIKSI PER ARSITEKTUR MODEL */}
             {result.engineBreakdown.length > 0 && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-3 rounded-xl bg-slate-800 text-white">
                 {result.engineBreakdown.map((item) => (
@@ -1274,12 +1398,12 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* GRAFIK TIME-SERIES OBSERVED VS ESTIMATED */}
+            {/* GRAFIK TIME-SERIES INTERAKTIF */}
             {result.chartData && (
               <TimeSeriesForecastChart chartData={result.chartData} />
             )}
 
-            {/* BREAKDOWN PROBABILITAS FLIGHT CATEGORY */}
+            {/* PROBABILITAS PER KELAS KATEGORI PENERBANGAN */}
             {result.classProbabilities && (
               <div className="grid grid-cols-4 gap-2">
                 {(["VFR", "MVFR", "IFR", "LIFR"] as const).map((cat) => (
@@ -1298,39 +1422,7 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* DAFTAR TOP-5 ANALOG HISTORIS */}
-            {result.analogMatches && (
-              <div className="space-y-2">
-                {result.analogMatches.map((m, idx) => (
-                  <div
-                    key={`${m.obsTime}-${idx}`}
-                    className="p-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="text-[11px] font-extrabold text-slate-700">
-                        #{idx + 1} •{" "}
-                        {new Date(m.obsTime)
-                          .toUTCString()
-                          .replace("GMT", "UTC")}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        {m.rawMetar}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 text-[11px] font-bold">
-                        {m.next3hOutcome}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-black">
-                        {m.similarityPercent}% Mirip
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* INDIKATOR METEOROLOGI TERKINI */}
+            {/* INDIKATOR PARAMETER METEOROLOGI TERKINI */}
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
               {result.indicators.map((ind) => (
                 <div
@@ -1349,16 +1441,16 @@ export default function MlModulesWorkspace({
           </div>
         )}
 
-        {/* PANEL VALIDASI ILMIAH Q1/Q2 (ABLASI 15 KOMBINASI & 7 GRAFIK PUBLIKASI) */}
+        {/* PANEL EVALUASI KUANTITATIF & GALERI VISUALISASI ILMIAH */}
         {stationMetrics && activeModEval && (
           <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
               <div className="flex items-center gap-2 text-xs md:text-sm font-extrabold text-slate-800">
                 <Table2 size={17} className="text-[#b84a39]" />
                 <span>
-                  Validasi Ilmiah &amp; Ablasi 15-Kombinasi —{" "}
-                  {stationMetrics.icao} (70% Train:{" "}
-                  {stationMetrics.trainSamples} | 30% Test:{" "}
+                  Evaluasi Model ({stationMetrics.forecastHorizon || "+1h"})
+                  &amp; Studi Ablasi 15 Konfigurasi — {stationMetrics.icao}{" "}
+                  (Data Latih 70%: {stationMetrics.trainSamples} | Data Uji 30%:{" "}
                   {stationMetrics.testSamples})
                 </span>
               </div>
@@ -1386,37 +1478,48 @@ export default function MlModulesWorkspace({
                           : "text-slate-600 hover:text-slate-900"
                       }`}
                     >
-                      Ablasi Lengkap (15 Kombinasi)
+                      Tabel Lengkap (15 Konfigurasi)
                     </button>
                   </div>
                 )}
 
-                {leaderboardCsvUrl && (
+                {verificationCsvUrl && (
                   <a
-                    href={leaderboardCsvUrl}
-                    download={`table_verification_15combos_${pfx}.csv`}
+                    href={verificationCsvUrl}
+                    download={`table_verification_15configs_${pfx}.csv`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold transition-colors"
                   >
                     <Download size={13} />
-                    CSV Jurnal
+                    CSV Verifikasi (15 Model)
+                  </a>
+                )}
+
+                {actualPredCsvUrl && (
+                  <a
+                    href={actualPredCsvUrl}
+                    download={`table_actual_vs_predicted_${pfx}.csv`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-[11px] font-bold transition-colors"
+                  >
+                    <Download size={13} />
+                    CSV Aktual vs Prediksi (+1j)
                   </a>
                 )}
               </div>
             </div>
 
-            {/* MODE A: RINGKASAN 5 MODEL */}
+            {/* MODE A: RINGKASAN 5 KONFIGURASI UTAMA */}
             {tableViewMode === "SUMMARY" && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {activeModEval.regression && (
                   <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
                     <div className="text-xs font-extrabold text-slate-800">
-                      Tabel Evaluasi Regresi (Test Set 30%)
+                      Metrik Evaluasi Regresi (+1 Jam, Data Uji 30%)
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                            <th className="py-2 pr-2">Model</th>
+                            <th className="py-2 pr-2">Konfigurasi Model</th>
                             <th className="py-2 px-2 text-right">R²</th>
                             <th className="py-2 px-2 text-right">MAE</th>
                             <th className="py-2 pl-2 text-right">RMSE</th>
@@ -1427,16 +1530,18 @@ export default function MlModulesWorkspace({
                             ([mName, vals]) => (
                               <tr key={mName} className="text-slate-800">
                                 <td className="py-2 pr-2 font-sans font-bold">
-                                  {mName}
+                                  {mName === "Grand Ensemble"
+                                    ? "Ensemble"
+                                    : mName}
                                 </td>
                                 <td className="py-2 px-2 text-right font-bold text-emerald-700">
                                   {vals.r2.toFixed(3)}
                                 </td>
                                 <td className="py-2 px-2 text-right">
-                                  {vals.mae.toFixed(1)}
+                                  {vals.mae.toFixed(regDecimals)}
                                 </td>
                                 <td className="py-2 pl-2 text-right">
-                                  {vals.rmse.toFixed(1)}
+                                  {vals.rmse.toFixed(regDecimals)}
                                 </td>
                               </tr>
                             ),
@@ -1450,14 +1555,14 @@ export default function MlModulesWorkspace({
                 {activeModEval.verification && (
                   <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
                     <div className="text-xs font-extrabold text-slate-800">
-                      Tabel Verifikasi WMO (
+                      Metrik Verifikasi Kategorikal (
                       {activeModEval.verification.eventLabel})
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                            <th className="py-2 pr-2">Model</th>
+                            <th className="py-2 pr-2">Konfigurasi Model</th>
                             <th className="py-2 px-2 text-right">POD</th>
                             <th className="py-2 px-2 text-right">FAR</th>
                             <th className="py-2 px-2 text-right">CSI</th>
@@ -1465,19 +1570,21 @@ export default function MlModulesWorkspace({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
-                          {[
-                            "XGBoost",
-                            "Random Forest",
-                            "PyTorch LSTM",
-                            "1D-CNN",
-                            "Grand Ensemble",
-                          ].map((mName) => {
+                          {summaryVerModelNames.map((mName) => {
+                            if (
+                              mName === "Grand Ensemble" &&
+                              activeModEval.verification!["Ensemble"]
+                            ) {
+                              return null;
+                            }
                             const row = activeModEval.verification![mName];
                             if (!row || typeof row === "string") return null;
                             return (
                               <tr key={mName} className="text-slate-800">
                                 <td className="py-2 pr-2 font-sans font-bold">
-                                  {mName}
+                                  {mName === "Grand Ensemble"
+                                    ? "Ensemble"
+                                    : mName}
                                 </td>
                                 <td className="py-2 px-2 text-right">
                                   {row.pod.toFixed(1)}%
@@ -1502,26 +1609,27 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* MODE B: TABEL ABLASI LENGKAP 15 KOMBINASI (KLIK BARIS UNTUK APPLY ENSEMBLE) */}
+            {/* MODE B: TABEL STUDI ABLASI LENGKAP 15 KONFIGURASI MODEL */}
             {tableViewMode === "ABLATION_15" && (
               <div className="space-y-4">
                 {sortedAblationReg.length > 0 && (
                   <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-slate-800">
-                        Ablasi Regresi 15 Kombinasi (Terurut RMSE Terkecil)
+                        Evaluasi Regresi (+1 Jam) pada 15 Konfigurasi Model
+                        (Diurutkan Berdasarkan RMSE Terendah)
                       </span>
                       <span className="text-[11px] text-slate-500">
-                        *Klik salah satu baris untuk langsung memakai kombinasi
-                        tersebut di atas.
+                        *Klik baris mana pun untuk menerapkan konfigurasi model
+                        tersebut pada panel inferensi.
                       </span>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                            <th className="py-2 pr-2">#</th>
-                            <th className="py-2 px-2">Kombinasi</th>
+                            <th className="py-2 pr-2">Peringkat</th>
+                            <th className="py-2 px-2">Konfigurasi Model</th>
                             <th className="py-2 px-2 text-center">Orde</th>
                             <th className="py-2 px-2 text-right">R²</th>
                             <th className="py-2 px-2 text-right">Corr (r)</th>
@@ -1531,49 +1639,53 @@ export default function MlModulesWorkspace({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
-                          {sortedAblationReg.map(([comboKey, vals], idx) => (
-                            <tr
-                              key={comboKey}
-                              onClick={() => applyCombinationString(comboKey)}
-                              className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
-                                idx === 0
-                                  ? "bg-emerald-50/70 font-bold text-emerald-950"
-                                  : "text-slate-800"
-                              }`}
-                            >
-                              <td className="py-1.5 pr-2">{idx + 1}</td>
-                              <td className="py-1.5 px-2 font-sans font-bold">
-                                {comboKey}
-                                {idx === 0 && (
-                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
-                                    BEST
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-1.5 px-2 text-center">
-                                {vals.nModels ?? comboKey.split("+").length}M
-                              </td>
-                              <td className="py-1.5 px-2 text-right text-emerald-700 font-bold">
-                                {vals.r2.toFixed(3)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.corr !== undefined
-                                  ? vals.corr.toFixed(3)
-                                  : "-"}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.mae.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right font-bold">
-                                {vals.rmse.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 pl-2 text-right">
-                                {vals.mbe !== undefined
-                                  ? vals.mbe.toFixed(1)
-                                  : "-"}
-                              </td>
-                            </tr>
-                          ))}
+                          {sortedAblationReg.map(([cfgKey, vals], idx) => {
+                            const nOrd =
+                              vals.nModels ?? cfgKey.split("+").length;
+                            return (
+                              <tr
+                                key={cfgKey}
+                                onClick={() => applyConfigurationString(cfgKey)}
+                                className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
+                                  idx === 0
+                                    ? "bg-emerald-50/70 font-bold text-emerald-950"
+                                    : "text-slate-800"
+                                }`}
+                              >
+                                <td className="py-1.5 pr-2">{idx + 1}</td>
+                                <td className="py-1.5 px-2 font-sans font-bold">
+                                  {formatFormalConfigName(cfgKey)}
+                                  {idx === 0 && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
+                                      OPTIMAL
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  {formatOrderLabel(nOrd)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right text-emerald-700 font-bold">
+                                  {vals.r2.toFixed(3)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.corr !== undefined
+                                    ? vals.corr.toFixed(3)
+                                    : "-"}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.mae.toFixed(regDecimals)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold">
+                                  {vals.rmse.toFixed(regDecimals)}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right">
+                                  {vals.mbe !== undefined
+                                    ? vals.mbe.toFixed(regDecimals)
+                                    : "-"}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1584,11 +1696,12 @@ export default function MlModulesWorkspace({
                   <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-slate-800">
-                        Ablasi Verifikasi WMO 15 Kombinasi —{" "}
-                        {activeModEval.verification?.eventLabel || "Event"}
+                        Evaluasi Verifikasi Kategorikal (+1 Jam) pada 15
+                        Konfigurasi Model —{" "}
+                        {activeModEval.verification?.eventLabel || "Fenomena"}
                       </span>
                       <span className="text-[11px] text-slate-500">
-                        *Klik salah satu baris untuk langsung memakai kombinasi
+                        *Klik baris mana pun untuk menerapkan konfigurasi model
                         tersebut.
                       </span>
                     </div>
@@ -1596,8 +1709,8 @@ export default function MlModulesWorkspace({
                       <table className="w-full text-xs text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 text-slate-500 font-bold">
-                            <th className="py-2 pr-2">#</th>
-                            <th className="py-2 px-2">Kombinasi</th>
+                            <th className="py-2 pr-2">Peringkat</th>
+                            <th className="py-2 px-2">Konfigurasi Model</th>
                             <th className="py-2 px-2 text-center">Orde</th>
                             <th className="py-2 px-2 text-right">POD%</th>
                             <th className="py-2 px-2 text-right">FAR%</th>
@@ -1610,62 +1723,66 @@ export default function MlModulesWorkspace({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 font-mono">
-                          {sortedAblationVer.map(([comboKey, vals], idx) => (
-                            <tr
-                              key={comboKey}
-                              onClick={() => applyCombinationString(comboKey)}
-                              className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
-                                idx === 0
-                                  ? "bg-emerald-50/70 font-bold text-emerald-950"
-                                  : "text-slate-800"
-                              }`}
-                            >
-                              <td className="py-1.5 pr-2">{idx + 1}</td>
-                              <td className="py-1.5 px-2 font-sans font-bold">
-                                {comboKey}
-                                {idx === 0 && (
-                                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
-                                    BEST
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-1.5 px-2 text-center">
-                                {vals.nModels ?? comboKey.split("+").length}M
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.pod.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.far.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.pofd !== undefined
-                                  ? vals.pofd.toFixed(1)
-                                  : "-"}
-                              </td>
-                              <td className="py-1.5 px-2 text-right font-bold text-blue-700">
-                                {vals.csi.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right font-bold text-emerald-700">
-                                {vals.tss.toFixed(1)}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.hss !== undefined
-                                  ? vals.hss.toFixed(1)
-                                  : "-"}
-                              </td>
-                              <td className="py-1.5 px-2 text-right">
-                                {vals.bias !== undefined
-                                  ? vals.bias.toFixed(2)
-                                  : "-"}
-                              </td>
-                              <td className="py-1.5 pl-2 text-right">
-                                {vals.roc_auc !== undefined
-                                  ? vals.roc_auc.toFixed(3)
-                                  : "-"}
-                              </td>
-                            </tr>
-                          ))}
+                          {sortedAblationVer.map(([cfgKey, vals], idx) => {
+                            const nOrd =
+                              vals.nModels ?? cfgKey.split("+").length;
+                            return (
+                              <tr
+                                key={cfgKey}
+                                onClick={() => applyConfigurationString(cfgKey)}
+                                className={`cursor-pointer transition-colors hover:bg-amber-50/70 ${
+                                  idx === 0
+                                    ? "bg-emerald-50/70 font-bold text-emerald-950"
+                                    : "text-slate-800"
+                                }`}
+                              >
+                                <td className="py-1.5 pr-2">{idx + 1}</td>
+                                <td className="py-1.5 px-2 font-sans font-bold">
+                                  {formatFormalConfigName(cfgKey)}
+                                  {idx === 0 && (
+                                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px]">
+                                      OPTIMAL
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  {formatOrderLabel(nOrd)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.pod.toFixed(1)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.far.toFixed(1)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.pofd !== undefined
+                                    ? vals.pofd.toFixed(1)
+                                    : "-"}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold text-blue-700">
+                                  {vals.csi.toFixed(1)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-bold text-emerald-700">
+                                  {vals.tss.toFixed(1)}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.hss !== undefined
+                                    ? vals.hss.toFixed(1)
+                                    : "-"}
+                                </td>
+                                <td className="py-1.5 px-2 text-right">
+                                  {vals.bias !== undefined
+                                    ? vals.bias.toFixed(2)
+                                    : "-"}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right">
+                                  {vals.roc_auc !== undefined
+                                    ? vals.roc_auc.toFixed(3)
+                                    : "-"}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1674,14 +1791,14 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* FEATURE IMPORTANCE */}
+            {/* TOP-8 PREDIKTOR FISIK DOMINAN */}
             {activeModEval.featureImportance && (
               <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
                   <BarChart3 size={16} className="text-[#b84a39]" />
                   <span>
-                    Top-8 Feature Importance (Hasil Training{" "}
-                    {stationMetrics.icao})
+                    8 Prediktor Meteorologi Dominan (+1 Jam Feature Attribution
+                    — {stationMetrics.icao})
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1712,14 +1829,15 @@ export default function MlModulesWorkspace({
               </div>
             )}
 
-            {/* GALERI INTERAKTIF 7 GRAFIK PUBLIKASI JURNAL Q1/Q2 (300 DPI) */}
+            {/* GALERI VISUALISASI ILMIAH (300 DPI) */}
             {currentGalleryItem && (
               <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-extrabold text-slate-800">
                     <ImageIcon size={16} className="text-[#b84a39]" />
                     <span>
-                      Galeri Visualisasi Jurnal Q1/Q2 — {stationMetrics.icao}
+                      Galeri Grafik Evaluasi Ilmiah (+1 Jam) —{" "}
+                      {stationMetrics.icao}
                     </span>
                   </div>
                   <a
@@ -1729,11 +1847,10 @@ export default function MlModulesWorkspace({
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-[#b84a39] hover:underline"
                   >
                     <ExternalLink size={12} />
-                    Buka Resolusi Penuh (300 DPI)
+                    Buka Gambar Resolusi Penuh (300 DPI)
                   </a>
                 </div>
 
-                {/* Tab Switcher Grafik Q1/Q2 */}
                 <div className="flex flex-wrap gap-1.5">
                   {availableGalleryTabs.map((tab) => {
                     const isActive = tab.key === currentGalleryItem.key;
