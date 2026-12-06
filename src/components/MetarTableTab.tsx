@@ -21,11 +21,14 @@ import {
 } from "lucide-react";
 import { toJpeg } from "html-to-image";
 import { Bar } from "react-chartjs-2";
+import { Line } from "react-chartjs-2";
 import {
   Chart as ChartJS,
   CategoryScale,
   LinearScale,
-  BarElement,
+  PointElement,
+  LineElement,
+  Filler,
   Title,
   Tooltip,
   Legend,
@@ -34,7 +37,9 @@ import {
 ChartJS.register(
   CategoryScale,
   LinearScale,
-  BarElement,
+  PointElement,
+  LineElement,
+  Filler,
   Title,
   Tooltip,
   Legend,
@@ -587,6 +592,110 @@ export default function MetarTableTab() {
   if (avgDir === 0 && validWindCount > 0) avgDir = 360;
   let avgSpd = validWindCount > 0 ? Math.round(sumSpd / validWindCount) : 0;
 
+  // Kalkulasi Distribusi Windrose (8 Arah Mata Angin & 4 Kelas Kecepatan)
+  const WINDROSE_DIRS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+  const SPEED_CLASSES = [
+    { label: "1–5 KT", color: "#38bdf8" }, // Sky
+    { label: "6–10 KT", color: "#10b981" }, // Emerald
+    { label: "11–15 KT", color: "#f59e0b" }, // Amber
+    { label: "> 15 KT", color: "#f43f5e" }, // Rose
+  ] as const;
+
+  const windroseData = useMemo(() => {
+    const counts = Array.from({ length: 8 }, () => [0, 0, 0, 0]);
+    let calmCount = 0;
+    let vrbCount = 0;
+    let dirCount = 0;
+
+    processedRows.forEach((d) => {
+      const spdRaw =
+        d.rawSpd !== null ? d.rawSpd : d.windSpd ? parseFloat(d.windSpd) : null;
+      const dirStr = (d.windDir || "").trim().toUpperCase();
+
+      if (spdRaw === null && !dirStr) return;
+
+      if (spdRaw === 0 || dirStr === "000") {
+        calmCount++;
+        return;
+      }
+
+      const spdKt =
+        (d.windUnit || "").toUpperCase() === "MPS" && spdRaw !== null
+          ? spdRaw * 1.94384
+          : spdRaw || 0;
+
+      if (dirStr === "VRB" || d.rawDir === null) {
+        if (spdKt > 0) vrbCount++;
+        return;
+      }
+
+      if (spdKt > 0) {
+        const deg = ((d.rawDir % 360) + 360) % 360;
+        const sectorIdx = Math.floor(((deg + 22.5) % 360) / 45);
+        const bucketIdx =
+          spdKt <= 5 ? 0 : spdKt <= 10 ? 1 : spdKt <= 15 ? 2 : 3;
+        counts[sectorIdx][bucketIdx]++;
+        dirCount++;
+      }
+    });
+
+    const totalObs = calmCount + vrbCount + dirCount;
+    const denom = totalObs > 0 ? totalObs : 1;
+
+    const sectorPcts = counts.map((buckets) =>
+      buckets.map((c) => (c / denom) * 100),
+    );
+    const sectorTotals = sectorPcts.map((b) =>
+      b.reduce((acc, val) => acc + val, 0),
+    );
+
+    const maxSectorPct = Math.max(...sectorTotals, 10);
+    const scaleMax =
+      [20, 40, 60, 80, 100].find((v) => v >= maxSectorPct) || 100;
+
+    // Cari arah dominan
+    let domIdx = -1;
+    let domMax = 0;
+    sectorTotals.forEach((tot, idx) => {
+      if (tot > domMax) {
+        domMax = tot;
+        domIdx = idx;
+      }
+    });
+
+    return {
+      totalObs,
+      sectorPcts,
+      scaleMax,
+      calmPct: (calmCount / denom) * 100,
+      vrbPct: (vrbCount / denom) * 100,
+      dominantDir: domIdx >= 0 ? WINDROSE_DIRS[domIdx] : "-",
+      dominantPct: domMax,
+    };
+  }, [processedRows]);
+
+  // Helper pembuat path kelopak (wedge) SVG Windrose
+  const createWindroseWedge = (
+    cx: number,
+    cy: number,
+    r0: number,
+    r1: number,
+    angleDeg: number,
+    halfAngleDeg = 16,
+  ): string => {
+    const a1 = ((angleDeg - halfAngleDeg) * Math.PI) / 180;
+    const a2 = ((angleDeg + halfAngleDeg) * Math.PI) / 180;
+    const x1 = cx + r1 * Math.sin(a1);
+    const y1 = cy - r1 * Math.cos(a1);
+    const x2 = cx + r1 * Math.sin(a2);
+    const y2 = cy - r1 * Math.cos(a2);
+    const x3 = cx + r0 * Math.sin(a2);
+    const y3 = cy - r0 * Math.cos(a2);
+    const x4 = cx + r0 * Math.sin(a1);
+    const y4 = cy - r0 * Math.cos(a1);
+    return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r1.toFixed(2)} ${r1.toFixed(2)} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${r0.toFixed(2)} ${r0.toFixed(2)} 0 0 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`;
+  };
+
   return (
     <div className="space-y-6 relative animate-in fade-in zoom-in-95 duration-300">
       {toast && (
@@ -1014,6 +1123,7 @@ export default function MetarTableTab() {
                 style={{ backgroundColor: "#f8fafc" }}
                 className="p-4 rounded-xl grid grid-cols-1 md:grid-cols-3 gap-4 border border-slate-200 shadow-sm"
               >
+                {/* 1. Rata-Rata Angin Permukaan (Tetap Dipertahankan) */}
                 <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-center items-center text-center">
                   <h4 className="text-sm font-bold text-slate-500 tracking-wide mb-4">
                     RATA-RATA ANGIN PERMUKAAN
@@ -1050,27 +1160,243 @@ export default function MetarTableTab() {
                       : "Calm"}
                   </p>
                 </div>
-                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm md:col-span-2 h-64 flex flex-col">
+
+                {/* 2. Windrose (Distribusi Arah & Kecepatan Angin) */}
+                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm md:col-span-2 flex flex-col">
+                  <h4 className="text-sm font-bold text-slate-600 tracking-wide mb-2 text-center md:text-left">
+                    WINDROSE (DISTRIBUSI ARAH & KECEPATAN ANGIN)
+                  </h4>
+                  <div className="flex-1 flex flex-col sm:flex-row items-center justify-around gap-4">
+                    <svg
+                      viewBox="0 0 260 260"
+                      className="w-56 h-56 shrink-0 select-none"
+                    >
+                      {/* Lingkaran Skala Persentase */}
+                      {[0.25, 0.5, 0.75, 1].map((ratio, idx) => {
+                        const r = 18 + ratio * (96 - 18);
+                        const pctLabel = Math.round(
+                          windroseData.scaleMax * ratio,
+                        );
+                        return (
+                          <g key={idx}>
+                            <circle
+                              cx={130}
+                              cy={130}
+                              r={r}
+                              fill="none"
+                              stroke="#e2e8f0"
+                              strokeWidth={1}
+                              strokeDasharray={idx < 3 ? "3 3" : undefined}
+                            />
+                            <text
+                              x={133}
+                              y={130 - r + 8}
+                              fontSize="7.5"
+                              fill="#94a3b8"
+                              fontWeight="600"
+                            >
+                              {pctLabel}%
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Garis Sumbu 8 Arah Mata Angin */}
+                      {WINDROSE_DIRS.map((dir, i) => {
+                        const angleDeg = i * 45;
+                        const rad = (angleDeg * Math.PI) / 180;
+                        const x1 = 130 + 18 * Math.sin(rad);
+                        const y1 = 130 - 18 * Math.cos(rad);
+                        const x2 = 130 + 96 * Math.sin(rad);
+                        const y2 = 130 - 96 * Math.cos(rad);
+                        const lx = 130 + 112 * Math.sin(rad);
+                        const ly = 130 - 112 * Math.cos(rad);
+
+                        return (
+                          <g key={dir}>
+                            <line
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke="#e2e8f0"
+                              strokeWidth={1}
+                            />
+                            <text
+                              x={lx}
+                              y={ly}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fontSize={i % 2 === 0 ? "10" : "8.5"}
+                              fontWeight={i % 2 === 0 ? "800" : "600"}
+                              fill={i % 2 === 0 ? "#334155" : "#64748b"}
+                            >
+                              {dir}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {/* Kelopak Bertumpuk (Stacked Petals) per Kelas Kecepatan */}
+                      {WINDROSE_DIRS.map((_, sectorIdx) => {
+                        const angleDeg = sectorIdx * 45;
+                        let cumPct = 0;
+
+                        return SPEED_CLASSES.map((cls, bucketIdx) => {
+                          const pct =
+                            windroseData.sectorPcts[sectorIdx][bucketIdx];
+                          if (pct <= 0) return null;
+
+                          const r0 =
+                            18 + (cumPct / windroseData.scaleMax) * (96 - 18);
+                          cumPct += pct;
+                          const r1 =
+                            18 + (cumPct / windroseData.scaleMax) * (96 - 18);
+
+                          return (
+                            <path
+                              key={`${sectorIdx}-${bucketIdx}`}
+                              d={createWindroseWedge(
+                                130,
+                                130,
+                                r0,
+                                r1,
+                                angleDeg,
+                              )}
+                              fill={cls.color}
+                              stroke="#ffffff"
+                              strokeWidth={0.6}
+                            />
+                          );
+                        });
+                      })}
+
+                      {/* Lingkaran Pusat (Calm) */}
+                      <circle
+                        cx={130}
+                        cy={130}
+                        r={18}
+                        fill="#f8fafc"
+                        stroke="#cbd5e1"
+                        strokeWidth={1.5}
+                      />
+                      <text
+                        x={130}
+                        y={127}
+                        textAnchor="middle"
+                        fontSize="6.5"
+                        fontWeight="700"
+                        fill="#64748b"
+                      >
+                        CALM
+                      </text>
+                      <text
+                        x={130}
+                        y={136}
+                        textAnchor="middle"
+                        fontSize="7.5"
+                        fontWeight="800"
+                        fill="#1e293b"
+                      >
+                        {Math.round(windroseData.calmPct)}%
+                      </text>
+                    </svg>
+
+                    {/* Legenda & Ringkasan Statistik Windrose */}
+                    <div className="space-y-3 text-xs w-full sm:w-auto min-w-[160px]">
+                      <div className="space-y-1.5">
+                        <p className="font-bold text-slate-500 uppercase text-[10px] tracking-wider">
+                          Kecepatan Angin
+                        </p>
+                        {SPEED_CLASSES.map((cls) => (
+                          <div
+                            key={cls.label}
+                            className="flex items-center gap-2 text-slate-700 font-medium"
+                          >
+                            <span
+                              className="w-3.5 h-3.5 rounded-sm shrink-0 shadow-xs"
+                              style={{ backgroundColor: cls.color }}
+                            />
+                            <span>{cls.label}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 space-y-1 text-slate-600">
+                        <div className="flex justify-between gap-4">
+                          <span>Dominan:</span>
+                          <span className="font-bold text-slate-800">
+                            {windroseData.dominantDir !== "-"
+                              ? `${windroseData.dominantDir} (${windroseData.dominantPct.toFixed(1)}%)`
+                              : "-"}
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span>Calm (0 KT):</span>
+                          <span className="font-bold text-slate-800">
+                            {windroseData.calmPct.toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span>Variabel (VRB):</span>
+                          <span className="font-bold text-slate-800">
+                            {windroseData.vrbPct.toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Grafik Garis Tren Visibility (Lebar Penuh agar Pola Tren Terlihat Jelas) */}
+                <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm md:col-span-3 h-72 flex flex-col">
                   <div className="flex items-center gap-2 mb-3 text-slate-600 font-bold text-sm">
-                    <TrendingUp size={16} /> Tren Visibility (Meter)
+                    <TrendingUp size={16} className="text-blue-600" /> Tren
+                    Visibility (Meter)
                   </div>
                   <div className="flex-1 min-h-0">
-                    <Bar
+                    <Line
                       data={{
                         labels: chartLabels,
                         datasets: [
                           {
                             label: "Visibility (m)",
                             data: chartVisData,
-                            backgroundColor: "#3b82f6",
-                            borderRadius: 4,
+                            borderColor: "#2563eb",
+                            backgroundColor: "rgba(37, 99, 235, 0.12)",
+                            borderWidth: 2.5,
+                            pointRadius: 4,
+                            pointHoverRadius: 6,
+                            pointBackgroundColor: "#ffffff",
+                            pointBorderColor: "#2563eb",
+                            pointBorderWidth: 2,
+                            fill: true,
+                            tension: 0.3,
                           },
                         ],
                       }}
                       options={{
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        plugins: {
+                          legend: { display: false },
+                          tooltip: {
+                            callbacks: {
+                              label: (ctx) =>
+                                ` Visibility: ${Number(ctx.parsed.y).toLocaleString("id-ID")} m`,
+                            },
+                          },
+                        },
+                        scales: {
+                          y: {
+                            beginAtZero: true,
+                            suggestedMax: 10000,
+                            grid: { color: "#f1f5f9" },
+                          },
+                          x: {
+                            grid: { display: false },
+                          },
+                        },
                       }}
                     />
                   </div>

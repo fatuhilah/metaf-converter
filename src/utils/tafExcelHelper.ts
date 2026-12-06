@@ -510,7 +510,9 @@ export function downloadTafVerificationTemplate(year: number): void {
     XLSX.utils.book_append_sheet(wb, ws, monthName);
   });
 
-  XLSX.writeFile(wb, `Template_Verifikasi_TAF_${year}_12Bulan.xlsx`);
+  XLSX.writeFile(wb, `Template_Verifikasi_TAF_${year}_12Bulan.xlsx`, {
+    compression: true,
+  });
 }
 
 // ============================================================================
@@ -835,13 +837,41 @@ export function processUploadedVerificationWorkbook(
 }
 
 // ============================================================================
-// 3. PEMBANGUN WORKSHEET HASIL (DENGAN RUMUS AKTIF)
+// 3. PEMBANGUN WORKSHEET HASIL (DENGAN RUMUS AKTIF & ANTI-CORRUPT MERGE)
 // ============================================================================
+
+function pushSafeMerge(merges: XLSX.Range[], range: XLSX.Range): void {
+  if (range.s.r > range.e.r || range.s.c > range.e.c) return;
+  if (range.s.r === range.e.r && range.s.c === range.e.c) return;
+
+  const isOverlapping = merges.some(
+    (m) =>
+      range.s.r <= m.e.r &&
+      range.e.r >= m.s.r &&
+      range.s.c <= m.e.c &&
+      range.e.c >= m.s.c,
+  );
+
+  if (!isOverlapping) {
+    merges.push(range);
+  }
+}
+
+function makeFullBannerRow(
+  totalCols: number,
+  text: string,
+  style: Record<string, unknown>,
+): StyledCell[] {
+  return Array.from({ length: totalCols }, (_, c) =>
+    makeCell(c === 0 ? text : "", style),
+  );
+}
 
 function buildIndividualDateWorksheet(
   dateItems: IndividualTafVerificationResult[],
   stationLabel: string,
 ): XLSX.WorkSheet {
+  const TOTAL_COLS = 26;
   const first = dateItems[0];
   const monthName = MONTH_SHEETS[first.bulanIndex];
   const aoa: StyledCell[][] = [];
@@ -849,31 +879,55 @@ function buildIndividualDateWorksheet(
   const rowsMeta: { hpt?: number }[] = [];
 
   const titleStyle = {
-    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "0F172A" } },
+    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "FFFFFF" } },
+    fill: { fgColor: { rgb: "0F172A" } },
     alignment: { horizontal: "left", vertical: "center" },
   };
   const subTitleStyle = {
-    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "334155" } },
+    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "1E3A8A" } },
+    fill: { fgColor: { rgb: "EFF6FF" } },
     alignment: { horizontal: "left", vertical: "center" },
+    border: {
+      top: { style: "thin", color: { rgb: "BFDBFE" } },
+      bottom: { style: "thin", color: { rgb: "BFDBFE" } },
+      left: { style: "thin", color: { rgb: "BFDBFE" } },
+      right: { style: "thin", color: { rgb: "BFDBFE" } },
+    },
   };
 
-  aoa.push([
-    makeCell(
+  // Row 0: Judul Utama
+  const r0 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
       `Verifikasi Individu — Tanggal ${first.tanggal} ${monthName} ${first.tahun}`,
       titleStyle,
     ),
-  ]);
-  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 25 } });
-  rowsMeta.push({ hpt: 22 });
+  );
+  pushSafeMerge(merges, {
+    s: { r: r0, c: 0 },
+    e: { r: r0, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 25 });
 
-  aoa.push([makeCell(stationLabel || "Stasiun Meteorologi", subTitleStyle)]);
-  merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 25 } });
-  rowsMeta.push({ hpt: 18 });
+  // Row 1: Subjudul Stasiun
+  const r1 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `${stationLabel || "Stasiun Meteorologi"} — SOP/024/DM/X/2025`,
+      subTitleStyle,
+    ),
+  );
+  pushSafeMerge(merges, {
+    s: { r: r1, c: 0 },
+    e: { r: r1, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 20 });
 
-  aoa.push([]);
-  rowsMeta.push({ hpt: 10 });
-
-  let curRow = 3;
+  // Row 2: Spasi
+  aoa.push(Array.from({ length: TOTAL_COLS }, () => makeCell("", {})));
+  rowsMeta.push({ hpt: 8 });
 
   const bannerStyle = {
     font: { name: "Calibri", sz: 11, bold: true, color: { rgb: "FFFFFF" } },
@@ -918,6 +972,7 @@ function buildIndividualDateWorksheet(
 
   const dataBoldCenter = {
     font: { name: "Calibri", sz: 9, bold: true, color: { rgb: "0F172A" } },
+    fill: { fgColor: { rgb: "FFFFFF" } },
     alignment: { horizontal: "center", vertical: "center" },
     border: THIN_BORDER,
   };
@@ -977,19 +1032,22 @@ function buildIndividualDateWorksheet(
   };
 
   for (const tafItem of dateItems) {
-    const bannerRow: StyledCell[] = Array.from({ length: 26 }, (_, c) =>
-      makeCell(
-        c === 0
-          ? `Verifikasi Individu — Validitas ${tafItem.validityCycle}.00 UTC`
-          : "",
+    // Banner Siklus Validitas
+    const bannerRowIdx = aoa.length;
+    aoa.push(
+      makeFullBannerRow(
+        TOTAL_COLS,
+        `Verifikasi Individu — Validitas ${tafItem.validityCycle}.00 UTC`,
         bannerStyle,
       ),
     );
-    aoa.push(bannerRow);
-    merges.push({ s: { r: curRow, c: 0 }, e: { r: curRow, c: 25 } });
+    pushSafeMerge(merges, {
+      s: { r: bannerRowIdx, c: 0 },
+      e: { r: bannerRowIdx, c: TOTAL_COLS - 1 },
+    });
     rowsMeta.push({ hpt: 22 });
-    curRow++;
 
+    // Header Tingkat 1
     const metaText = [
       "(4) PRAKIRAAN (TAF)",
       `PERIODE VALIDITAS: ${tafItem.periodeValiditasStr}`,
@@ -997,7 +1055,8 @@ function buildIndividualDateWorksheet(
       `FORECASTER: ${tafItem.forecaster}   |   VERIFIKATOR: ${tafItem.verifikator}`,
     ].join("\n");
 
-    const hRow1: StyledCell[] = Array.from({ length: 26 }, (_, c) => {
+    const hRow1Idx = aoa.length;
+    const hRow1: StyledCell[] = Array.from({ length: TOTAL_COLS }, (_, c) => {
       if (c === 0) return makeCell("(1)\nNo", hdrTopCenter);
       if (c === 1) return makeCell("(2)\nTanggal", hdrTopCenter);
       if (c === 2) return makeCell("(3)\nWaktu", hdrTopCenter);
@@ -1007,67 +1066,96 @@ function buildIndividualDateWorksheet(
       return makeCell("", hdrTopCenter);
     });
     aoa.push(hRow1);
-    merges.push({ s: { r: curRow, c: 0 }, e: { r: curRow + 1, c: 0 } });
-    merges.push({ s: { r: curRow, c: 1 }, e: { r: curRow + 1, c: 1 } });
-    merges.push({ s: { r: curRow, c: 2 }, e: { r: curRow + 1, c: 2 } });
-    merges.push({ s: { r: curRow, c: 3 }, e: { r: curRow, c: 10 } });
-    merges.push({ s: { r: curRow, c: 11 }, e: { r: curRow, c: 25 } });
-    rowsMeta.push({ hpt: 66 });
-    curRow++;
 
-    const subLabels: { label: string; isH?: boolean }[] = [
-      { label: "" },
-      { label: "" },
-      { label: "" },
-      { label: "(4-1)\nChange Group" },
-      { label: "(4-2)\nA" },
-      { label: "(4-3)\nB1" },
-      { label: "(4-4)\nB2" },
-      { label: "(4-5)\nC" },
-      { label: "(4-6)\nD" },
-      { label: "(4-7)\nE" },
-      { label: "(4-8)\nF" },
-      { label: "(5-1)\nDATA METAR" },
-      { label: "(5-2)\nA" },
-      { label: "(5-3)\nH", isH: true },
-      { label: "(5-4)\nB1" },
-      { label: "(5-5)\nH", isH: true },
-      { label: "(5-6)\nB2" },
-      { label: "(5-7)\nH", isH: true },
-      { label: "(5-8)\nC" },
-      { label: "(5-9)\nH", isH: true },
-      { label: "(5-10)\nD" },
-      { label: "(5-11)\nH", isH: true },
-      { label: "(5-12)\nE" },
-      { label: "(5-13)\nH", isH: true },
-      { label: "(5-14)\nF" },
-      { label: "(5-15)\nH", isH: true },
-    ];
+    const extraTafLines = Math.max(
+      0,
+      Math.ceil((tafItem.rawTaf.length + 12) / 60) - 1,
+    );
+    rowsMeta.push({ hpt: 68 + extraTafLines * 14 });
+
+    // Header Tingkat 2
+    const hRow2Idx = aoa.length;
+    const subLabels: { label: string; isH?: boolean; isMergedTop?: boolean }[] =
+      [
+        { label: "", isMergedTop: true },
+        { label: "", isMergedTop: true },
+        { label: "", isMergedTop: true },
+        { label: "(4-1)\nChange Group" },
+        { label: "(4-2)\nA" },
+        { label: "(4-3)\nB1" },
+        { label: "(4-4)\nB2" },
+        { label: "(4-5)\nC" },
+        { label: "(4-6)\nD" },
+        { label: "(4-7)\nE" },
+        { label: "(4-8)\nF" },
+        { label: "(5-1)\nDATA METAR" },
+        { label: "(5-2)\nA" },
+        { label: "(5-3)\nH", isH: true },
+        { label: "(5-4)\nB1" },
+        { label: "(5-5)\nH", isH: true },
+        { label: "(5-6)\nB2" },
+        { label: "(5-7)\nH", isH: true },
+        { label: "(5-8)\nC" },
+        { label: "(5-9)\nH", isH: true },
+        { label: "(5-10)\nD" },
+        { label: "(5-11)\nH", isH: true },
+        { label: "(5-12)\nE" },
+        { label: "(5-13)\nH", isH: true },
+        { label: "(5-14)\nF" },
+        { label: "(5-15)\nH", isH: true },
+      ];
     aoa.push(
       subLabels.map((item) =>
-        makeCell(item.label, item.isH ? hdrSubH : hdrSub),
+        makeCell(
+          item.label,
+          item.isMergedTop ? hdrTopCenter : item.isH ? hdrSubH : hdrSub,
+        ),
       ),
     );
     rowsMeta.push({ hpt: 30 });
-    curRow++;
 
-    const dataStartRow = curRow;
+    pushSafeMerge(merges, {
+      s: { r: hRow1Idx, c: 0 },
+      e: { r: hRow2Idx, c: 0 },
+    });
+    pushSafeMerge(merges, {
+      s: { r: hRow1Idx, c: 1 },
+      e: { r: hRow2Idx, c: 1 },
+    });
+    pushSafeMerge(merges, {
+      s: { r: hRow1Idx, c: 2 },
+      e: { r: hRow2Idx, c: 2 },
+    });
+    pushSafeMerge(merges, {
+      s: { r: hRow1Idx, c: 3 },
+      e: { r: hRow1Idx, c: 10 },
+    });
+    pushSafeMerge(merges, {
+      s: { r: hRow1Idx, c: 11 },
+      e: { r: hRow1Idx, c: TOTAL_COLS - 1 },
+    });
+
+    // Data Baris Observasi
+    const dataStartRow = aoa.length;
     if (tafItem.rows.length === 0) {
-      const emptyRow = Array.from({ length: 26 }, (_, c) =>
-        makeCell(
-          c === 0
-            ? "Tidak ada data METAR pengamatan yang cocok pada rentang 12 jam pertama TAF ini."
-            : "",
+      const emptyRowIdx = aoa.length;
+      aoa.push(
+        makeFullBannerRow(
+          TOTAL_COLS,
+          "Tidak ada data METAR pengamatan yang cocok pada rentang 12 jam pertama TAF ini.",
           dataCenter,
         ),
       );
-      aoa.push(emptyRow);
-      merges.push({ s: { r: curRow, c: 0 }, e: { r: curRow, c: 25 } });
+      pushSafeMerge(merges, {
+        s: { r: emptyRowIdx, c: 0 },
+        e: { r: emptyRowIdx, c: TOTAL_COLS - 1 },
+      });
       rowsMeta.push({ hpt: 24 });
-      curRow++;
     } else {
+      const firstOfDateSet = new Set<number>();
       let spanStart = 0;
       while (spanStart < tafItem.rows.length) {
+        firstOfDateSet.add(spanStart);
         let spanEnd = spanStart;
         while (
           spanEnd + 1 < tafItem.rows.length &&
@@ -1076,7 +1164,7 @@ function buildIndividualDateWorksheet(
           spanEnd++;
         }
         if (spanEnd > spanStart) {
-          merges.push({
+          pushSafeMerge(merges, {
             s: { r: dataStartRow + spanStart, c: 1 },
             e: { r: dataStartRow + spanEnd, c: 1 },
           });
@@ -1084,10 +1172,11 @@ function buildIndividualDateWorksheet(
         spanStart = spanEnd + 1;
       }
 
-      for (const r of tafItem.rows) {
+      tafItem.rows.forEach((r, idx) => {
+        const isFirstDate = firstOfDateSet.has(idx);
         const rowCells: StyledCell[] = [
           makeCell(r.no, dataCenter),
-          makeCell(r.tanggal, dataBoldCenter),
+          makeCell(isFirstDate ? r.tanggal : "", dataBoldCenter),
           makeCell(r.waktuUtc, dataBoldCenter),
           makeCell(r.changeGroup, dataGroupStyle),
           makeCell(r.fcstA, dataCenter),
@@ -1114,17 +1203,17 @@ function buildIndividualDateWorksheet(
           makeCell(r.scoreF, r.scoreF === 1 ? scoreOneStyle : scoreZeroStyle),
         ];
         aoa.push(rowCells);
-        rowsMeta.push({ hpt: 22 });
-        curRow++;
-      }
+        rowsMeta.push({ hpt: r.metarRaw.length > 44 ? 28 : 21 });
+      });
     }
-    const dataEndRow = curRow - 1;
+    const dataEndRow = aoa.length - 1;
 
     const excelStart = dataStartRow + 1;
     const excelEnd = dataEndRow + 1;
     const hasRows = tafItem.rows.length > 0;
 
-    const yellowRowIdx = curRow;
+    // Baris Kuning: HASIL VERIFIKASI (%)
+    const yellowRowIdx = aoa.length;
     const yellowExcelRow = yellowRowIdx + 1;
 
     const scoreCols: {
@@ -1141,21 +1230,30 @@ function buildIndividualDateWorksheet(
       { startCol: 24, hLetter: "Z", cached: tafItem.scores.tinggiAwan },
     ];
 
-    const yellowCells: StyledCell[] = Array.from({ length: 26 }, (_, c) => {
-      if (c === 0) return makeCell("HASIL VERIFIKASI (%)", yellowStyle);
-      if (c === 11) {
-        return makeCell(
-          `Total Data: ${tafItem.totalVerifiedRows}`,
-          yellowLeftStyle,
-          hasRows
-            ? {
-                t: "s",
-                f: `"Total Data: "&COUNT(N${excelStart}:N${excelEnd})`,
-              }
-            : undefined,
-        );
-      }
-      return makeCell("", yellowStyle);
+    const yellowCells: StyledCell[] = Array.from(
+      { length: TOTAL_COLS },
+      (_, c) => {
+        if (c === 0) return makeCell("HASIL VERIFIKASI (%)", yellowStyle);
+        if (c === 11) {
+          return makeCell(
+            tafItem.totalVerifiedRows,
+            yellowLeftStyle,
+            hasRows
+              ? {
+                  t: "n",
+                  f: `COUNT(N${excelStart}:N${excelEnd})`,
+                  z: '"Total Data: "0',
+                }
+              : { t: "n", z: '"Total Data: "0' },
+          );
+        }
+        return makeCell("", yellowStyle);
+      },
+    );
+
+    pushSafeMerge(merges, {
+      s: { r: yellowRowIdx, c: 0 },
+      e: { r: yellowRowIdx, c: 10 },
     });
 
     for (const sc of scoreCols) {
@@ -1168,60 +1266,60 @@ function buildIndividualDateWorksheet(
               f: `IFERROR(AVERAGE(${sc.hLetter}${excelStart}:${sc.hLetter}${excelEnd})*100, 0)`,
               z: '0.00"%"',
             }
-          : { z: '0.00"%"' },
+          : { t: "n", z: '0.00"%"' },
       );
-      merges.push({
+      pushSafeMerge(merges, {
         s: { r: yellowRowIdx, c: sc.startCol },
         e: { r: yellowRowIdx, c: sc.startCol + 1 },
       });
     }
 
-    merges.push({
-      s: { r: yellowRowIdx, c: 0 },
-      e: { r: yellowRowIdx, c: 10 },
-    });
     aoa.push(yellowCells);
     rowsMeta.push({ hpt: 22 });
-    curRow++;
 
+    // Baris Hijau: RATA-RATA TOTAL VERIFIKASI (7 UNSUR)
     const overallAvg = calcIndividualOverallAverage(tafItem.scores);
-    const avgRowIdx = curRow;
-    const avgCells: StyledCell[] = Array.from({ length: 26 }, (_, c) => {
-      if (c === 0) {
-        return makeCell(
-          "RATA-RATA TOTAL VERIFIKASI (7 UNSUR)",
-          emeraldRightStyle,
-        );
-      }
-      if (c === 12) {
-        return makeCell(
-          overallAvg,
-          emeraldCenterStyle,
-          hasRows
-            ? {
-                t: "n",
-                f: `IFERROR(AVERAGE(M${yellowExcelRow},O${yellowExcelRow},Q${yellowExcelRow},S${yellowExcelRow},U${yellowExcelRow},W${yellowExcelRow},Y${yellowExcelRow}), 0)`,
-                z: '0.00"%"',
-              }
-            : { z: '0.00"%"' },
-        );
-      }
-      return makeCell("", c < 12 ? emeraldRightStyle : emeraldCenterStyle);
-    });
+    const avgRowIdx = aoa.length;
+    const avgCells: StyledCell[] = Array.from(
+      { length: TOTAL_COLS },
+      (_, c) => {
+        if (c === 0) {
+          return makeCell(
+            "RATA-RATA TOTAL VERIFIKASI (7 UNSUR)",
+            emeraldRightStyle,
+          );
+        }
+        if (c === 12) {
+          return makeCell(
+            overallAvg,
+            emeraldCenterStyle,
+            hasRows
+              ? {
+                  t: "n",
+                  f: `IFERROR(AVERAGE(M${yellowExcelRow},O${yellowExcelRow},Q${yellowExcelRow},S${yellowExcelRow},U${yellowExcelRow},W${yellowExcelRow},Y${yellowExcelRow}), 0)`,
+                  z: '0.00"%"',
+                }
+              : { t: "n", z: '0.00"%"' },
+          );
+        }
+        return makeCell("", c < 12 ? emeraldRightStyle : emeraldCenterStyle);
+      },
+    );
 
-    merges.push({ s: { r: avgRowIdx, c: 0 }, e: { r: avgRowIdx, c: 11 } });
-    merges.push({ s: { r: avgRowIdx, c: 12 }, e: { r: avgRowIdx, c: 25 } });
+    pushSafeMerge(merges, {
+      s: { r: avgRowIdx, c: 0 },
+      e: { r: avgRowIdx, c: 11 },
+    });
+    pushSafeMerge(merges, {
+      s: { r: avgRowIdx, c: 12 },
+      e: { r: avgRowIdx, c: TOTAL_COLS - 1 },
+    });
     aoa.push(avgCells);
     rowsMeta.push({ hpt: 24 });
-    curRow++;
 
-    aoa.push([]);
-    rowsMeta.push({ hpt: 12 });
-    curRow++;
-
-    aoa.push([]);
-    rowsMeta.push({ hpt: 12 });
-    curRow++;
+    // Spasi antar tabel siklus validitas
+    aoa.push(Array.from({ length: TOTAL_COLS }, () => makeCell("", {})));
+    rowsMeta.push({ hpt: 14 });
   }
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -1239,7 +1337,7 @@ function buildIndividualDateWorksheet(
     { wch: 8 },
     { wch: 8 },
     { wch: 8 },
-    { wch: 36 },
+    { wch: 38 },
     { wch: 7 },
     { wch: 5 },
     { wch: 7 },
@@ -1263,17 +1361,26 @@ function buildMonthlyRecapWorksheet(
   mr: MonthlyRecapData,
   stationLabel: string,
 ): XLSX.WorkSheet {
+  const TOTAL_COLS = 11;
   const aoa: StyledCell[][] = [];
   const merges: XLSX.Range[] = [];
   const rowsMeta: { hpt?: number }[] = [];
 
   const titleStyle = {
-    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "0F172A" } },
+    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "FFFFFF" } },
+    fill: { fgColor: { rgb: "0F172A" } },
     alignment: { horizontal: "left", vertical: "center" },
   };
   const subTitleStyle = {
-    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "334155" } },
+    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "1E3A8A" } },
+    fill: { fgColor: { rgb: "EFF6FF" } },
     alignment: { horizontal: "left", vertical: "center" },
+    border: {
+      top: { style: "thin", color: { rgb: "BFDBFE" } },
+      bottom: { style: "thin", color: { rgb: "BFDBFE" } },
+      left: { style: "thin", color: { rgb: "BFDBFE" } },
+      right: { style: "thin", color: { rgb: "BFDBFE" } },
+    },
   };
   const monthBannerStyle = {
     font: { name: "Calibri", sz: 11, bold: true, color: { rgb: "0F172A" } },
@@ -1330,27 +1437,56 @@ function buildMonthlyRecapWorksheet(
     border: THIN_BORDER,
   };
 
-  aoa.push([
-    makeCell(`Rekap Bulanan — ${mr.bulanNama} ${mr.tahun}`, titleStyle),
-  ]);
-  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } });
-  rowsMeta.push({ hpt: 22 });
-
-  aoa.push([makeCell(stationLabel || "Stasiun Meteorologi", subTitleStyle)]);
-  merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 10 } });
-  rowsMeta.push({ hpt: 18 });
-
-  aoa.push([]);
-  rowsMeta.push({ hpt: 10 });
-
+  // Row 0 (Excel Row 1): Judul Utama
+  const r0 = aoa.length;
   aoa.push(
-    Array.from({ length: 11 }, (_, c) =>
-      makeCell(c === 0 ? `${mr.bulanNama} ${mr.tahun}` : "", monthBannerStyle),
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `Rekap Bulanan — ${mr.bulanNama} ${mr.tahun}`,
+      titleStyle,
     ),
   );
-  merges.push({ s: { r: 3, c: 0 }, e: { r: 3, c: 10 } });
+  pushSafeMerge(merges, {
+    s: { r: r0, c: 0 },
+    e: { r: r0, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 25 });
+
+  // Row 1 (Excel Row 2): Subjudul Stasiun
+  const r1 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `${stationLabel || "Stasiun Meteorologi"} — SOP/024/DM/X/2025`,
+      subTitleStyle,
+    ),
+  );
+  pushSafeMerge(merges, {
+    s: { r: r1, c: 0 },
+    e: { r: r1, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 20 });
+
+  // Row 2 (Excel Row 3): Spasi
+  aoa.push(Array.from({ length: TOTAL_COLS }, () => makeCell("", {})));
+  rowsMeta.push({ hpt: 8 });
+
+  // Row 3 (Excel Row 4): Nama Bulan & Tahun
+  const r3 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `${mr.bulanNama} ${mr.tahun}`,
+      monthBannerStyle,
+    ),
+  );
+  pushSafeMerge(merges, {
+    s: { r: r3, c: 0 },
+    e: { r: r3, c: TOTAL_COLS - 1 },
+  });
   rowsMeta.push({ hpt: 22 });
 
+  // Row 4 (Excel Row 5): Header Kolom
   const headers = [
     "(1)\nTanggal TAF diterbitkan",
     "(2)\nJam validitas TAF",
@@ -1371,6 +1507,8 @@ function buildMonthlyRecapWorksheet(
   );
   rowsMeta.push({ hpt: 32 });
 
+  // Row 5 (Excel Row 6): Baris Hijau (B) rata-rata 1 bulan
+  // Catatan penting: posisi baris ke-6 Excel (D6:J6) dipertahankan agar link rumus dari REKAP TAHUNAN tetap presisi
   const dataStartExcelRow = 7;
   const dataEndExcelRow = 6 + mr.items.length;
   const colLetters = ["D", "E", "F", "G", "H", "I", "J"];
@@ -1388,10 +1526,11 @@ function buildMonthlyRecapWorksheet(
     ? calcIndividualOverallAverage(mr.monthlyAverage)
     : 0;
 
+  const limeRowIdx = aoa.length; // = 5 (Excel Row 6)
   const limeRow: StyledCell[] = [
     makeCell("(B) rata-rata 1 bulan", limeLeftStyle),
-    makeCell("", limeCenterStyle),
-    makeCell("", limeCenterStyle),
+    makeCell("", limeLeftStyle),
+    makeCell("", limeLeftStyle),
     ...avgKeys.map((k, idx) => {
       const val = mr.monthlyAverage ? mr.monthlyAverage[k] : 0;
       const letter = colLetters[idx];
@@ -1406,12 +1545,16 @@ function buildMonthlyRecapWorksheet(
     mr.items.length > 0
       ? makeCell(monthlyOverallVal, limeCenterStyle, {
           t: "n",
-          f: `IFERROR(AVERAGE(D6:J6), 0)`,
+          f: "IFERROR(AVERAGE(D6:J6), 0)",
           z: "0.00",
         })
       : makeCell("-", limeCenterStyle),
   ];
   aoa.push(limeRow);
+  pushSafeMerge(merges, {
+    s: { r: limeRowIdx, c: 0 },
+    e: { r: limeRowIdx, c: 2 },
+  });
   rowsMeta.push({ hpt: 22 });
 
   const getCycleRgb = (cyc: string) => {
@@ -1422,30 +1565,35 @@ function buildMonthlyRecapWorksheet(
   };
 
   if (mr.items.length === 0) {
+    const emptyIdx = aoa.length;
     aoa.push(
-      Array.from({ length: 11 }, (_, c) =>
-        makeCell(
-          c === 0
-            ? `Belum ada TAF terverifikasi pada bulan ${mr.bulanNama}.`
-            : "",
-          {
-            font: {
-              name: "Calibri",
-              sz: 9.5,
-              italic: true,
-              color: { rgb: "64748B" },
-            },
-            alignment: { horizontal: "center", vertical: "center" },
-            border: THIN_BORDER,
+      makeFullBannerRow(
+        TOTAL_COLS,
+        `Belum ada TAF terverifikasi pada bulan ${mr.bulanNama}.`,
+        {
+          font: {
+            name: "Calibri",
+            sz: 9.5,
+            italic: true,
+            color: { rgb: "64748B" },
           },
-        ),
+          alignment: { horizontal: "center", vertical: "center" },
+          border: THIN_BORDER,
+        },
       ),
     );
-    merges.push({ s: { r: 6, c: 0 }, e: { r: 6, c: 10 } });
+    pushSafeMerge(merges, {
+      s: { r: emptyIdx, c: 0 },
+      e: { r: emptyIdx, c: TOTAL_COLS - 1 },
+    });
     rowsMeta.push({ hpt: 24 });
   } else {
+    const dataStartRowIdx = aoa.length; // = 6 (Excel Row 7)
+    const firstOfDateSet = new Set<number>();
+
     let spanStart = 0;
     while (spanStart < mr.items.length) {
+      firstOfDateSet.add(spanStart);
       let spanEnd = spanStart;
       while (
         spanEnd + 1 < mr.items.length &&
@@ -1454,15 +1602,16 @@ function buildMonthlyRecapWorksheet(
         spanEnd++;
       }
       if (spanEnd > spanStart) {
-        merges.push({
-          s: { r: 6 + spanStart, c: 0 },
-          e: { r: 6 + spanEnd, c: 0 },
+        pushSafeMerge(merges, {
+          s: { r: dataStartRowIdx + spanStart, c: 0 },
+          e: { r: dataStartRowIdx + spanEnd, c: 0 },
         });
       }
       spanStart = spanEnd + 1;
     }
 
     mr.items.forEach((item, idx) => {
+      const isFirstDate = firstOfDateSet.has(idx);
       const excelRowNum = dataStartExcelRow + idx;
       const bgRgb = getCycleRgb(item.validityCycle);
       const rowAvg = calcIndividualOverallAverage(item.scores);
@@ -1514,7 +1663,7 @@ function buildMonthlyRecapWorksheet(
       };
 
       aoa.push([
-        makeCell(item.tanggal, dateCellStyle),
+        makeCell(isFirstDate ? item.tanggal : "", dateCellStyle),
         makeCell(item.validityCycle, cycleCellStyle),
         makeCell(`${item.forecaster} / ${item.verifikator}`, textCenterStyle),
         makeCell(item.scores.arahAngin, numRightStyle, { z: "0.00" }),
@@ -1533,7 +1682,8 @@ function buildMonthlyRecapWorksheet(
       rowsMeta.push({ hpt: 20 });
     });
 
-    const bottomAvgRowIdx = 6 + mr.items.length;
+    // Baris Bawah 1 (Kuning): RATA-RATA TIAP UNSUR (%)
+    const bottomAvgRowIdx = aoa.length;
     const bottomAvgExcelRow = bottomAvgRowIdx + 1;
 
     const bottomElementAvgRow: StyledCell[] = [
@@ -1551,45 +1701,49 @@ function buildMonthlyRecapWorksheet(
       }),
       makeCell(monthlyOverallVal, yellowNumStyle, {
         t: "n",
-        f: `IFERROR(AVERAGE(K${dataStartExcelRow}:K${dataEndExcelRow}), 0)`,
+        f: `IFERROR(AVERAGE(D${bottomAvgExcelRow}:J${bottomAvgExcelRow}), 0)`,
         z: "0.00",
       }),
     ];
     aoa.push(bottomElementAvgRow);
-    merges.push({
+    pushSafeMerge(merges, {
       s: { r: bottomAvgRowIdx, c: 0 },
       e: { r: bottomAvgRowIdx, c: 2 },
     });
     rowsMeta.push({ hpt: 22 });
 
-    const overallRowIdx = 6 + mr.items.length;
-    const overallMonthRow: StyledCell[] = Array.from({ length: 11 }, (_, c) => {
-      if (c === 0) {
+    // Baris Bawah 2 (Hijau Emerald): RATA-RATA KESELURUHAN BULAN — indeks baris terpisah (aoa.length)
+    const overallRowIdx = aoa.length;
+    const overallMonthRow: StyledCell[] = Array.from(
+      { length: TOTAL_COLS },
+      (_, c) => {
+        if (c === 0) {
+          return makeCell(
+            `RATA-RATA KESELURUHAN BULAN (${mr.bulanNama})`,
+            emeraldRightLabelStyle,
+          );
+        }
+        if (c === 3) {
+          return makeCell(monthlyOverallVal, emeraldCenterValStyle, {
+            t: "n",
+            f: "IFERROR(AVERAGE(D6:J6), 0)",
+            z: '0.00"%"',
+          });
+        }
         return makeCell(
-          `RATA-RATA KESELURUHAN BULAN (${mr.bulanNama})`,
-          emeraldRightLabelStyle,
+          "",
+          c < 3 ? emeraldRightLabelStyle : emeraldCenterValStyle,
         );
-      }
-      if (c === 3) {
-        return makeCell(monthlyOverallVal, emeraldCenterValStyle, {
-          t: "n",
-          f: `IFERROR(AVERAGE(D6:J6), 0)`,
-          z: '0.00"%"',
-        });
-      }
-      return makeCell(
-        "",
-        c < 3 ? emeraldRightLabelStyle : emeraldCenterValStyle,
-      );
-    });
+      },
+    );
     aoa.push(overallMonthRow);
-    merges.push({
+    pushSafeMerge(merges, {
       s: { r: overallRowIdx, c: 0 },
       e: { r: overallRowIdx, c: 2 },
     });
-    merges.push({
+    pushSafeMerge(merges, {
       s: { r: overallRowIdx, c: 3 },
-      e: { r: overallRowIdx, c: 10 },
+      e: { r: overallRowIdx, c: TOTAL_COLS - 1 },
     });
     rowsMeta.push({ hpt: 24 });
   }
@@ -1610,6 +1764,7 @@ function buildMonthlyRecapWorksheet(
     { wch: 18 },
     { wch: 16 },
   ];
+  ws["!views"] = [{ state: "frozen", ySplit: 6 }];
 
   return ws;
 }
@@ -1619,17 +1774,26 @@ function buildAnnualRecapWorksheet(
   stationLabel: string,
   populatedMonthIndices: Set<number>,
 ): XLSX.WorkSheet {
+  const TOTAL_COLS = 15;
   const aoa: StyledCell[][] = [];
   const merges: XLSX.Range[] = [];
   const rowsMeta: { hpt?: number }[] = [];
 
   const titleStyle = {
-    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "0F172A" } },
+    font: { name: "Calibri", sz: 13, bold: true, color: { rgb: "FFFFFF" } },
+    fill: { fgColor: { rgb: "0F172A" } },
     alignment: { horizontal: "left", vertical: "center" },
   };
   const subTitleStyle = {
-    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "334155" } },
+    font: { name: "Calibri", sz: 10, bold: true, color: { rgb: "1E3A8A" } },
+    fill: { fgColor: { rgb: "EFF6FF" } },
     alignment: { horizontal: "left", vertical: "center" },
+    border: {
+      top: { style: "thin", color: { rgb: "BFDBFE" } },
+      bottom: { style: "thin", color: { rgb: "BFDBFE" } },
+      left: { style: "thin", color: { rgb: "BFDBFE" } },
+      right: { style: "thin", color: { rgb: "BFDBFE" } },
+    },
   };
   const hdrStyle = {
     font: { name: "Calibri", sz: 9.5, bold: true, color: { rgb: "0F172A" } },
@@ -1671,17 +1835,42 @@ function buildAnnualRecapWorksheet(
     border: THIN_BORDER,
   };
 
-  aoa.push([makeCell(`Rekap Tahunan — Tahun ${data.tahun}`, titleStyle)]);
-  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: 14 } });
-  rowsMeta.push({ hpt: 22 });
+  // Row 0 (Excel Row 1): Judul Utama
+  const r0 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `Rekap Tahunan — Tahun ${data.tahun}`,
+      titleStyle,
+    ),
+  );
+  pushSafeMerge(merges, {
+    s: { r: r0, c: 0 },
+    e: { r: r0, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 25 });
 
-  aoa.push([makeCell(stationLabel || "Stasiun Meteorologi", subTitleStyle)]);
-  merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 14 } });
-  rowsMeta.push({ hpt: 18 });
+  // Row 1 (Excel Row 2): Subjudul Stasiun
+  const r1 = aoa.length;
+  aoa.push(
+    makeFullBannerRow(
+      TOTAL_COLS,
+      `${stationLabel || "Stasiun Meteorologi"} — SOP/024/DM/X/2025`,
+      subTitleStyle,
+    ),
+  );
+  pushSafeMerge(merges, {
+    s: { r: r1, c: 0 },
+    e: { r: r1, c: TOTAL_COLS - 1 },
+  });
+  rowsMeta.push({ hpt: 20 });
 
-  aoa.push([]);
-  rowsMeta.push({ hpt: 10 });
+  // Row 2 (Excel Row 3): Spasi
+  aoa.push(Array.from({ length: TOTAL_COLS }, () => makeCell("", {})));
+  rowsMeta.push({ hpt: 8 });
 
+  // Row 3 & Row 4 (Excel Row 4 & 5): Header Tabel 2 Tingkat
+  const hRow1Idx = aoa.length;
   const hRow1: StyledCell[] = [
     makeCell("No", hdrStyle),
     makeCell("Unsur Cuaca", hdrStyle),
@@ -1691,12 +1880,9 @@ function buildAnnualRecapWorksheet(
     makeCell("Rata-rata\n1 Tahun (%)", hdrAvgStyle),
   ];
   aoa.push(hRow1);
-  merges.push({ s: { r: 3, c: 0 }, e: { r: 4, c: 0 } });
-  merges.push({ s: { r: 3, c: 1 }, e: { r: 4, c: 1 } });
-  merges.push({ s: { r: 3, c: 2 }, e: { r: 3, c: 13 } });
-  merges.push({ s: { r: 3, c: 14 }, e: { r: 4, c: 14 } });
   rowsMeta.push({ hpt: 22 });
 
+  const hRow2Idx = aoa.length;
   const hRow2: StyledCell[] = [
     makeCell("", hdrStyle),
     makeCell("", hdrStyle),
@@ -1705,6 +1891,17 @@ function buildAnnualRecapWorksheet(
   ];
   aoa.push(hRow2);
   rowsMeta.push({ hpt: 22 });
+
+  pushSafeMerge(merges, { s: { r: hRow1Idx, c: 0 }, e: { r: hRow2Idx, c: 0 } });
+  pushSafeMerge(merges, { s: { r: hRow1Idx, c: 1 }, e: { r: hRow2Idx, c: 1 } });
+  pushSafeMerge(merges, {
+    s: { r: hRow1Idx, c: 2 },
+    e: { r: hRow1Idx, c: 13 },
+  });
+  pushSafeMerge(merges, {
+    s: { r: hRow1Idx, c: 14 },
+    e: { r: hRow2Idx, c: 14 },
+  });
 
   const recapColLetters = ["D", "E", "F", "G", "H", "I", "J"];
   const monthColLetters = [
@@ -1722,8 +1919,9 @@ function buildAnnualRecapWorksheet(
     "N",
   ];
 
+  // Rows 5..11 (Excel Rows 6..12): 7 Unsur Cuaca
   data.annualRows.forEach((row, rIdx) => {
-    const excelRowNum = 6 + rIdx;
+    const excelRowNum = aoa.length + 1;
     const recapCol = recapColLetters[rIdx];
 
     const monthCells: StyledCell[] = row.monthlyValues.map((val, mIdx) => {
@@ -1731,7 +1929,7 @@ function buildAnnualRecapWorksheet(
         const sheetName = `REKAP - ${MONTH_SHEETS[mIdx]}`;
         return makeCell(val, cellNum, {
           t: "n",
-          f: `IFERROR('${sheetName}'!${recapCol}6, "-")`,
+          f: `IFERROR('${sheetName}'!${recapCol}6, 0)`,
           z: "0.00",
         });
       }
@@ -1742,7 +1940,7 @@ function buildAnnualRecapWorksheet(
       row.annualAverage !== null
         ? makeCell(row.annualAverage, cellAvgCol, {
             t: "n",
-            f: `IFERROR(AVERAGE(C${excelRowNum}:N${excelRowNum}), "-")`,
+            f: `IFERROR(AVERAGE(C${excelRowNum}:N${excelRowNum}), 0)`,
             z: "0.00",
           })
         : makeCell("-", cellAvgCol);
@@ -1756,13 +1954,14 @@ function buildAnnualRecapWorksheet(
     rowsMeta.push({ hpt: 21 });
   });
 
+  // Row 12 (Excel Row 13): Baris Kuning Rata - rata 1 tahun
   const yellowMonthlyCells: StyledCell[] = data.annualMonthlyOverall.map(
     (val, mIdx) => {
       const colL = monthColLetters[mIdx];
       return val !== null
         ? makeCell(val, yellowStyle, {
             t: "n",
-            f: `IFERROR(AVERAGE(${colL}6:${colL}12), "-")`,
+            f: `IFERROR(AVERAGE(${colL}6:${colL}12), 0)`,
             z: "0.00",
           })
         : makeCell("-", yellowStyle);
@@ -1773,18 +1972,22 @@ function buildAnnualRecapWorksheet(
     data.annualGrandAverage !== null
       ? makeCell(data.annualGrandAverage, yellowStyle, {
           t: "n",
-          f: `IFERROR(AVERAGE(O6:O12), "-")`,
+          f: "IFERROR(AVERAGE(C13:N13), 0)",
           z: '0.00"%"',
         })
       : makeCell("-", yellowStyle);
 
+  const annualSummaryRowIdx = aoa.length;
   aoa.push([
     makeCell("Rata - rata 1 tahun", yellowStyle),
     makeCell("", yellowStyle),
     ...yellowMonthlyCells,
     grandAvgCell,
   ]);
-  merges.push({ s: { r: 12, c: 0 }, e: { r: 12, c: 1 } });
+  pushSafeMerge(merges, {
+    s: { r: annualSummaryRowIdx, c: 0 },
+    e: { r: annualSummaryRowIdx, c: 1 },
+  });
   rowsMeta.push({ hpt: 24 });
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
@@ -1793,9 +1996,10 @@ function buildAnnualRecapWorksheet(
   ws["!cols"] = [
     { wch: 6 },
     { wch: 22 },
-    ...Array(12).fill({ wch: 10 }),
+    ...Array.from({ length: 12 }, () => ({ wch: 10 })),
     { wch: 18 },
   ];
+  ws["!views"] = [{ state: "frozen", ySplit: 5 }];
 
   return ws;
 }
@@ -1833,7 +2037,13 @@ export function exportMonthlyVerificationExcel(
     XLSX.utils.book_append_sheet(wb, wsDate, `TGL ${d}`);
   }
 
-  XLSX.writeFile(wb, `Hasil_Verifikasi_TAF_${mr.bulanNama}_${data.tahun}.xlsx`);
+  XLSX.writeFile(
+    wb,
+    `Hasil_Verifikasi_TAF_${mr.bulanNama}_${data.tahun}.xlsx`,
+    {
+      compression: true,
+    },
+  );
 }
 
 // ============================================================================
@@ -1881,5 +2091,7 @@ export function exportAnnualVerificationExcel(
     XLSX.utils.book_append_sheet(wb, wsDate, sheetTitle);
   }
 
-  XLSX.writeFile(wb, `Hasil_Verifikasi_TAF_TAHUN_${data.tahun}.xlsx`);
+  XLSX.writeFile(wb, `Hasil_Verifikasi_TAF_TAHUN_${data.tahun}.xlsx`, {
+    compression: true,
+  });
 }
