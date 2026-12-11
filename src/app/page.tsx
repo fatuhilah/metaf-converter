@@ -24,7 +24,6 @@ import TafVerificationTab from "@/components/TafVerificationTab";
 import AcsTab from "@/components/AcsTab";
 import MachineLearningTab from "@/components/MachineLearningTab";
 import RunwayWindTab from "@/components/RunwayWindTab";
-import WeatherBriefTab from "@/components/WeatherBriefTab";
 
 // Durasi sesi: 24 jam dalam milidetik
 const SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -344,7 +343,6 @@ export default function Home() {
           {activeTab === "ACS_CLIMATOLOGY" && <AcsTab />}
           {activeTab === "MACHINE_LEARNING" && <MachineLearningTab />}
           {activeTab === "RUNWAY_WIND" && <RunwayWindTab />}
-          {activeTab === "WEATHER_BRIEF" && <WeatherBriefTab />}
         </div>
       </main>
 
