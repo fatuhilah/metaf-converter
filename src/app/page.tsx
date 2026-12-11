@@ -326,12 +326,6 @@ export default function Home() {
           >
             <Compass size={16} /> Runway Wind
           </button>
-          <button
-            onClick={() => setActiveTab("WEATHER_BRIEF")}
-            className={navTabStyle("WEATHER_BRIEF")}
-          >
-            <FileSpreadsheet size={16} /> Weather Brief
-          </button>
         </div>
 
         {/* Content Area */}
