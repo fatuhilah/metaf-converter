@@ -15,7 +15,6 @@ import {
   ClockAlert,
   BrainCircuit,
   Compass,
-  FileSpreadsheet,
 } from "lucide-react";
 import MetarTableTab from "@/components/MetarTableTab";
 import MetarReportTab from "@/components/MetarReportTab";
@@ -25,8 +24,14 @@ import AcsTab from "@/components/AcsTab";
 import MachineLearningTab from "@/components/MachineLearningTab";
 import RunwayWindTab from "@/components/RunwayWindTab";
 
-// Durasi sesi: 24 jam dalam milidetik
-const SESSION_DURATION_MS = 24 * 60 * 60 * 1000;
+type TabKey =
+  | "METAR_TABLE"
+  | "METAR_REPORT"
+  | "TAF_TABLE"
+  | "TAF_VERIFICATION"
+  | "ACS_CLIMATOLOGY"
+  | "MACHINE_LEARNING"
+  | "RUNWAY_WIND";
 
 export default function Home() {
   // State Autentikasi
@@ -39,7 +44,7 @@ export default function Home() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // State Navigasi Tab
-  const [activeTab, setActiveTab] = useState("METAR_TABLE");
+  const [activeTab, setActiveTab] = useState<TabKey>("METAR_TABLE");
 
   // 1. Verifikasi token sesi ke server saat halaman dibuka / focus / berkala
   const verifyServerSession = useCallback(async (isInitial = false) => {
@@ -230,10 +235,10 @@ export default function Home() {
   // ---------------------------------------------------------
   // UI HALAMAN UTAMA (DASHBOARD — LAWANG SEWU & TERRACOTTA GLASS)
   // ---------------------------------------------------------
-  const navTabStyle = (tabKey: string, extraClasses = "") =>
+  const navTabStyle = (tabKey: TabKey, extraClasses = "") =>
     `py-4 px-3 flex items-center justify-center gap-2 font-bold text-[13px] transition-all cursor-pointer ${extraClasses} ${
       activeTab === tabKey
-        ? "bg-gradient-to-r from-[#b84a39] to-[#c95644] text-white shadow-inner"
+        ? "bg-linear-to-r from-[#b84a39] to-[#c95644] text-white shadow-inner"
         : "bg-slate-700/90 hover:bg-slate-800 text-slate-100"
     }`;
 
@@ -265,8 +270,9 @@ export default function Home() {
 
       {/* Kontainer Utama Warm Frosted Glass Transparan */}
       <main className="relative z-10 max-w-7xl mx-auto bg-stone-100/45 backdrop-blur-md border border-white/60 shadow-[0_24px_60px_rgba(15,23,42,0.32)] rounded-3xl overflow-hidden mb-16 md:mb-0">
-        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 border-b border-white/35 overflow-hidden">
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 border-b border-white/35 overflow-hidden">
           <button
+            type="button"
             onClick={() => setActiveTab("METAR_TABLE")}
             className={navTabStyle(
               "METAR_TABLE",
@@ -276,6 +282,7 @@ export default function Home() {
             <TableProperties size={16} /> METAR to Table
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("METAR_REPORT")}
             className={navTabStyle(
               "METAR_REPORT",
@@ -285,6 +292,7 @@ export default function Home() {
             <FileText size={16} /> MET REPORT
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("TAF_TABLE")}
             className={navTabStyle(
               "TAF_TABLE",
@@ -294,6 +302,7 @@ export default function Home() {
             <CloudRain size={16} /> TAF to Table
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("TAF_VERIFICATION")}
             className={navTabStyle(
               "TAF_VERIFICATION",
@@ -303,6 +312,7 @@ export default function Home() {
             <ClipboardCheck size={16} /> Verifikasi TAF
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("ACS_CLIMATOLOGY")}
             className={navTabStyle(
               "ACS_CLIMATOLOGY",
@@ -312,6 +322,7 @@ export default function Home() {
             <BarChart4 size={16} /> ACS
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("MACHINE_LEARNING")}
             className={navTabStyle(
               "MACHINE_LEARNING",
@@ -321,8 +332,12 @@ export default function Home() {
             <BrainCircuit size={16} /> ML/DL
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("RUNWAY_WIND")}
-            className={navTabStyle("RUNWAY_WIND", "border-r border-white/35")}
+            className={navTabStyle(
+              "RUNWAY_WIND",
+              "col-span-2 md:col-span-2 lg:col-span-1",
+            )}
           >
             <Compass size={16} /> Runway Wind
           </button>
@@ -343,6 +358,7 @@ export default function Home() {
       {/* Tombol Logout Melayang di Pojok Kanan Bawah */}
       <div className="fixed bottom-4 right-4 md:bottom-8 md:right-8 z-50 animate-in slide-in-from-bottom-5">
         <button
+          type="button"
           onClick={handleLogout}
           className="flex items-center gap-2 bg-white/90 backdrop-blur-md border border-white text-slate-700 hover:text-rose-700 hover:bg-rose-50 px-5 py-2.5 rounded-full text-xs md:text-sm font-bold shadow-lg shadow-slate-950/20 transition-all hover:-translate-y-1 cursor-pointer"
         >
